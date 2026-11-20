@@ -15,6 +15,73 @@
   `TreeListDataProvider` hits a C stack overflow.
 - Fix: the missing-recipes tab no longer prints `missing profitable: N of M…` to chat on every
   craft while the tab is open (status line only; `/cf missing` still reports in chat).
+## 0.5.8
+
+- Fixed: Salt showed a vendor price of 5c; it costs 50c. The built-in vendor prices (used until you open a
+  vendor that sells the item) no longer beat Auction House prices, so a wrong one can no longer hide the price
+  from Auctionator, TSM or your own scan. Prices learned at a vendor still win when they are cheaper.
+- Fixed: the built-in Empty Vial price is now per vial (4c; the vendor sells 5 for 20c).
+- Fixed: vendor prices for items sold in bundles are no longer rounded to whole copper (7c for 5 is 1.4c each,
+  not 1c).
+
+## 0.5.7
+
+- Fixed: on recipes with many reagents (most tailoring recipes: five to eight reagents in two columns) the
+  profit panel dropped its Sort by profit / Craft reagents / Vendor net checkboxes, and the CraftProfit window
+  next to the profession window never opened. Now the panel stays in the recipe pane only when all of it fits;
+  otherwise the whole panel opens in the CraftProfit window (below or right of the profession window, see
+  `/cf dock`). The one-line "net profit + Shop" strip is gone.
+
+## 0.5.6
+
+- Fixed: the CraftProfit Scan button in the Auction House sat on top of AuctionMaster's "Full Scan" button and
+  its status text. When another addon has a button right of the money display, CraftProfit's button now goes
+  to the right of it.
+
+## 0.5.5
+
+- Fixed: prices and price history are now kept per ruleset and per faction. Before, a scan on your Alliance
+  character also showed on your Horde character of the same ruleset (and the other way round). Prices you
+  already have are kept: each character's old prices go to its ruleset and faction the first time you log in
+  with it. Scan once on your other faction to fill its prices.
+- Fixed: characters of the same ruleset and faction now always share prices. The game gives some characters a
+  different internal server name, and CraftProfit used to keep a separate set of prices for each name.
+  `/cf status` shows which set a character uses, for example `Normal-Horde`.
+
+## 0.5.4
+
+- Fixed: a Lua error (`bad argument #1 to 'UnitPlayerControlled'`) when pressing or releasing Shift over a
+  player or NPC after hovering a stack in your bags. Shift now re-draws the tooltip only while it shows an
+  item, and the remembered stack is dropped as soon as the tooltip changes or hides.
+- Recipes that make no item (most enchants) no longer get a "—" tag in the recipe list, so their names are
+  not cut short for it.
+- New: when the game blocks an action and names CraftProfit (the "blocked from an action only available to the
+  Blizzard UI" popup), CraftProfit says so in chat and notes what was on screen. `/cf blocked` prints the
+  notes; please include them when you report the popup.
+
+## 0.5.3
+
+- Fixed: **Sold per day** was blank when the price source was Auctionator (for example on "auto" with
+  Auctionator installed). Prices still come from Auctionator; sold per day now comes from CraftProfit's own
+  scan history, and the profit panel tooltip says so.
+- Fixed: on recipes with a long description and many reagents (enchants with an "Enchant" target slot in
+  particular) the profit panel could cover Track Recipe and the Create/Enchant button. It now never goes below
+  Track Recipe. When space is short it becomes one line (net profit and Shop; the rest is in its tooltip).
+  When there is no room at all it opens in its own CraftProfit window next to the profession window, drawn
+  with the profession window's own border and background.
+- New option **Profit panel when there is no room** (also `/cf dock below | right`): that window goes below the
+  profession window or to its right, for small screens. If the chosen side would leave the screen, the other
+  one is used.
+- The profit panel now looks like the recipe pane's own sections ("Reagents:", "Optional Target:"): a gold
+  "Profit (Auction House):" label and plain rows, no box. When space is short, the stat rows stay and the
+  checkboxes go first. The header drops the price source's name when it does not fit next to Shop (the
+  tooltip still names it).
+- Reagent prices now sit to the right of the reagent name, lined up with the profit panel, when the reagents
+  are in one column. With a second column of reagents (five or more, or ForeverRecipes' two per row) they stay
+  under the name, and a long reagent name is cut at two lines (the full name is in its tooltip) so the price
+  never covers the name.
+- Fixed: help and usage lines such as `/cf net ah|vendor` or `/cf source auto|craftprofit|...` lost
+  characters in chat (a "|" starts a chat color code). They now read `/cf net ah | vendor`.
 
 ## 0.5.2
 

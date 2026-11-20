@@ -93,6 +93,7 @@ The older `/cp` still works for every command.
 /cf profit           toggle listing only profitable crafts
 /cf tag <mode>       profit | margin | both
 /cf net <basis>      ah | vendor: which profit tags, sorting and the panel lead with
+/cf dock <side>      below | right: where the profit panel goes when the recipe has no room for it
 /cf trainer          toggle profit tags at profession trainers (/cf trainer check lists the matches)
 /cf missing [on|off] list missing profitable recipes (needs ForeverMaster); on/off toggles the side tab
 /cf craft            toggle pricing reagents at their own craft cost
@@ -100,6 +101,7 @@ The older `/cp` still works for every command.
 /cf basis min|market sale price from your scans: lowest buyout, or market (depth value, else median of recent scans)
 /cf tooltip          toggle the tooltip block
 /cf shop [clear]     show (or empty) the AH shopping list
+/cf blocked [clear]  what was on screen when the game blocked an action and named CraftProfit (for bug reports)
 /cf share [import]   state of the old cross-character cache (import: merge it again)
 /cf reset confirm    wipe all scan data and settings
 ```
@@ -120,7 +122,8 @@ The older `/cp` still works for every command.
 - Auctionator and TSM prices (including custom TSM price strings) have not been tested in game yet; the
   built-in scan is the tested source. If they look wrong, use `/cf source craftprofit` and report it.
 - Sold per day counts every listing that disappeared between two scans, so expired and cancelled auctions
-  count too. Treat it as an upper bound.
+  count too. Treat it as an upper bound. Auctionator has no sales data, so with Auctionator as the price
+  source sold per day still comes from your own CraftProfit scans.
 - Recipes whose output is not an item (enchants, for example) show cost only.
 - The depth scan reads one item at a time and is limited by the Auction House's search throttle; the chat
   message at the end shows how long it took per item and where the time went. It reads at most 400 items per run.
