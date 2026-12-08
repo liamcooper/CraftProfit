@@ -145,7 +145,16 @@ function Options:Spec()
 		tooltip = "Price reagents you have a learned recipe for (e.g. Bolt of Woolen Cloth) at their own craft cost instead of the auction price. Open each profession once per session so its recipes are known." })
 	Add({ kind = "check", key = "craftOnlyWhenCheaper", label = "Only when crafting is cheaper", sub = true, parent = "craftIntermediates",
 		tooltip = "Keep the buy price when buying the reagent is cheaper than crafting it. Turn off to always assume you craft it (skill-ups)." })
-
+	Add({ kind = "choice", key = "masterChefRank", label = "Master Chef rank (Cooking)",
+		tooltip = "Used only when the Professions Legacy Tree does not report Master Chef points. Each point gives Cooking a 10% chance of one extra item; that expected yield is already in sale price and profit. Prefer the tree when the client exposes it (/cf status).",
+		choices = {
+			{ 0, "0/5 (off)" },
+			{ 1, "1/5 (10% chance)" },
+			{ 2, "2/5 (20% chance)" },
+			{ 3, "3/5 (30% chance)" },
+			{ 4, "4/5 (40% chance)" },
+			{ 5, "5/5 (50% chance)" },
+		} })
 
 	Add({ kind = "header", label = "Profession window" })
 	Add({ kind = "choice", key = "netBasis", label = "Show profit for selling to",

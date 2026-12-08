@@ -296,9 +296,10 @@ end
 
 -- Master Chef (Professions Legacy Tree): each point gives cooking recipes a 10% chance to create one extra
 -- result. One item extra, whatever the recipe makes (a recipe making 4 makes 5 when it procs), so the expected
--- output grows by 0.1 per point. The points are read from the legacy tree (Legacy.lua); none are counted when
--- the client does not say (/cf status shows what was found).
+-- output grows by 0.1 per point. Points come from the legacy tree (Legacy.lua) when the client reports them;
+-- otherwise the manual masterChefRank setting (Fawenah) is used. /cf status shows which.
 local COOKING = 185 -- the Cooking skill line
+local COOKING_PROF = (Enum and Enum.Profession and Enum.Profession.Cooking) or 5
 local cookingCache = {}
 Calc.cookingCache = cookingCache -- recipeID -> is a cooking recipe (session; tests reset it)
 
@@ -307,7 +308,28 @@ function Calc:IsCooking(recipeID)
 	if known ~= nil then return known end
 	local yes = false
 	local T = C_TradeSkillUI
-	if T and type(T.GetTradeSkillLineForRecipe) == "function" then
+	if not (T and recipeID) then
+		cookingCache[recipeID] = false
+		return false
+	end
+	-- Current clients: ProfessionInfo (profession enum and/or skill-line IDs, including parent).
+	if type(T.GetProfessionInfoByRecipeID) == "function" then
+		local ok, info = pcall(T.GetProfessionInfoByRecipeID, recipeID)
+		if ok and type(info) == "table" then
+			if info.profession ~= nil then
+				yes = info.profession == COOKING_PROF
+				cookingCache[recipeID] = yes
+				return yes
+			end
+			if info.professionID or info.parentProfessionID then
+				yes = info.professionID == COOKING or info.parentProfessionID == COOKING or false
+				cookingCache[recipeID] = yes
+				return yes
+			end
+		end
+	end
+	-- Older / alternate API: skill-line tuple (line, _, parent).
+	if type(T.GetTradeSkillLineForRecipe) == "function" then
 		local ok, line, _, parent = pcall(T.GetTradeSkillLineForRecipe, recipeID)
 		yes = ok and (line == COOKING or parent == COOKING) or false
 	end
@@ -315,10 +337,19 @@ function Calc:IsCooking(recipeID)
 	return yes
 end
 
+-- Points 0-5, and where they came from ("tree" | "manual" | nil when zero with no source).
+function Calc:MasterChefPoints()
+	local fromTree = CP.Legacy and CP.Legacy:MasterChefPoints()
+	if fromTree ~= nil then return fromTree, "tree" end
+	local rank = math.max(0, math.min(5, math.floor(tonumber(CP.settings.masterChefRank) or 0)))
+	if rank > 0 then return rank, "manual" end
+	return 0, nil
+end
+
 function Calc:ExtraResult(recipeID)
-	local points = CP.Legacy and CP.Legacy:MasterChefPoints() or 0
+	local points = self:MasterChefPoints()
 	if points <= 0 or not self:IsCooking(recipeID) then return 0 end
-	return math.min(points, 5) * 0.1
+	return points * 0.1
 end
 
 function Calc:ComputeInternal(recipeID, depth)
