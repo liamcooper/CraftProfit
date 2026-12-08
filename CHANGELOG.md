@@ -2,19 +2,278 @@
 
 ## Unreleased
 
-- Fix: the addon loads again. Merging 0.5.2 dropped the `end` of `RebuildList`, so `ProfessionUI.lua`
-  failed to parse and nothing in the profession window was drawn.
 - **Missing profitable recipes**: a side tab on the profession window (and `/cf missing`) lists crafts
   you have not learned yet where Auction House net or vendor net is positive. Uses ForeverMaster's
   Forever recipe catalog for trainer and Plans/Pattern recipes of the professions you have. Hover a
   row for cost, both nets and the recipe source (trainer or recipe item). Toggle with options or
   `/cf missing on|off`.
-- **Ungroup recipes**: Filter menu / options / `/cf ungroup` drops category headers and shows one flat
-  list sorted by profit, so the best craft is at the top instead of buried under Everyday Meals / Stamina Food.
-- Fix: Ungroup + Profitable only no longer recurse through `OpenRecipe` → `SetDataProvider` until
-  `TreeListDataProvider` hits a C stack overflow.
-- Fix: the missing-recipes tab no longer prints `missing profitable: N of M…` to chat on every
-  craft while the tab is open (status line only; `/cf missing` still reports in chat).
+
+## 0.6.3
+
+- CraftProfit's recipe list now works however the profession window was opened: with the profession's own
+  spell, with a specialisation's ("Goblin Engineer", "Tribal Leatherworking", "Armorsmith"), or after a new
+  rank was learned with the window open. 0.6.2 showed the game's own list in such a window and a line on
+  screen that named another spell to open it with. Both are gone. The first click on a recipe in such a window
+  makes the window close and open again at once, on the recipe you clicked; every click after that is as usual.
+- In combat the game lets no addon open a window, so there the first click in such a window waits: a line on
+  screen says recipes can be picked in it again once you are out of combat.
+- Fixed: Show unlearned recipes could list another profession's unlearned recipes (Tailoring's in the Engineering
+  window and the other way round) after the window went from one profession to the other.
+- Only if the window should ever stay closed after a click does CraftProfit leave that kind of window to the
+  game's own list, as before (/cf sort retry tries it again).
+
+## 0.6.2
+
+- Fixed: the profession window closing when a recipe is clicked in CraftProfit's recipe list (Sort by profit,
+  Profitable only, One list, Show unlearned recipes). The reports have two kinds of window in common. In both
+  CraftProfit now leaves the recipe list to the game instead of asking it for the clicked recipe: the game's
+  own list is shown there, and clicks work as usual. One: a window opened with another spell than the first one
+  the spellbook lists for the profession ("Goblin Engineer" where the book lists "Engineering" first,
+  "Blacksmithing" where it lists "Armorsmith" first). Opened with the first spell, or with the profession's tab
+  on the window's edge, the window has CraftProfit's list. Two: a new rank or specialisation of the profession
+  learned while its window is open. Close the window and open it again.
+- New: a line on screen says so each time such a window opens, with the spell to open it with ("For
+  CraftProfit's recipe list, open this window with Engineering instead of Goblin Engineer."), and again when
+  you change a recipe list option there. Chat has the whole reason once per login.
+- Fixed: once the game had closed the profession window on a click (0.6.0 and 0.6.1), that profession kept the
+  game's own recipe list on that character in every later window, also when the close was a one-off. What
+  those versions remembered is dropped. A close is now remembered only for the spell the window was opened
+  with, and forgotten when the profession gets a new rank or specialisation. /cf sort retry forgets it too.
+- Fixed: a report of a closed window could name the wrong spell as "cast as it opened" after another
+  profession was chosen inside the window.
+
+## 0.6.1
+
+- The options window (/cf options) is built like the game's own Options window: the same frame and tabs, and a
+  divider under each section. A new Changelog tab lists what changed in every version. Escape closes the window.
+- Unlearned recipes: when your last Auction House scan saw the recipe item listed, the recipe's hover and page
+  say "Auction House: can be bought for" its lowest buyout, with how old the scan is.
+
+## 0.6.0
+
+- New option: Show unlearned recipes (Options > Profession window). The recipe list also shows the recipes of
+  the open profession you have not learned yet, after the ones you know: grey, with a padlock. Click one for a
+  page with its reagents and their prices, the craft cost, what the crafted item is worth and the profit, so
+  you can see which recipes are worth learning. Profitable only and Sort by profit work on them too. Where to
+  learn shows what was recorded: CraftPath's trainers and recipe vendors when CraftPath is installed, and the
+  recipe item once you have seen it on the Auction House. Test spells and second copies of recipes you already
+  know are left out.
+- Master Chef (legacy talent): cooking recipes count the 10% per point chance of one extra result in their sale
+  price and profit (one item extra, also for recipes that make several). The points are read from the
+  Professions Legacy Tree, nothing to set (/cf status shows them). The shopping list still plans for the
+  guaranteed output. /cf legacy reports what the game tells about the tree.
+- Recipe items (patterns, plans, schematics, formulas) show in their tooltip what the recipe costs to craft,
+  what the crafted item is worth on the Auction House and the profit. A crafted item that binds when picked up
+  shows N/A as its worth. A recipe that binds when picked up (reputation patterns) shows these lines too,
+  without a price of its own. Option: Tooltips > Recipe items.
+- New option: Recipe list (Options > Profession window). "One list" drops the category headers and lists
+  every recipe in one list, by name or by profit with "Sort recipes by profit". Favorites stay on top; recipes
+  you have not learned go last, under an "Unlearned" header.
+- Fixed: searching while scrolled down the recipe list (most often in One list) showed no results until a
+  recipe was clicked. A new search now starts the list at the top, like the default list.
+
+## 0.5.20
+
+- Fixed: with "Craft reagents" on, the shopping list still told you to buy reagents that the profit was worked
+  out as crafting yourself (Copper Bar instead of Copper Ore). It now counts what you already have, lists the
+  reagents for the rest (several levels down when those are crafted too), and shows the crafted reagent as
+  "craft Nx" without searching for it or adding it to the cost.
+- Fixed: for some players the profession window closed every time they clicked a recipe in the list sorted by
+  profit (all reports so far are Leatherworking). The game ends the profession session when CraftProfit asks
+  it to show the recipe; why it does that for some sessions and not for others is still being worked out.
+  CraftProfit now notices it the first time, tells you, and from then on leaves that recipe list to the game
+  for that profession on that character: not sorted by profit, clicks work as usual, profit tags stay. So the
+  window closes once at most. `/cf sort retry` brings the sorted list back.
+- Fixed: 0.5.19 said "the profession window closed after CraftProfit asked the game to open a recipe" and sent
+  a report when you had closed the window yourself with its close button, or opened another window, within ten
+  seconds of clicking a recipe. Only a close the game makes while CraftProfit is asking it for a recipe is
+  told and reported now.
+- Changed: the report of such a close now carries what is needed to find the cause: the profession's spells,
+  which of them the game has in use, and the spell cast as the window opened. When the sorted list then works
+  for the same profession opened another way, CraftProfit says so and a short note goes to the author as well
+  (`/cf report` turns reports off).
+- Changed: the window closes listed by `/cf blocked` are kept when you reload or log out.
+- Fixed: with TSM as the price source, the profit panel's header said "no data" even when the recipe had a
+  TSM price. It now shows how old TSM's data is, the same time TSM's own tooltip shows ("TradeSkillMaster ·
+  2h"). When that time cannot be read, it shows just "TradeSkillMaster"; "no data" only shows when there is
+  no sale price.
+
+## 0.5.19
+
+- Fixed: with "Sort by profit" or "Profitable only" on, a recipe's skill-up arrow kept its old colour after a
+  skill-up (orange stayed orange when it had turned yellow). The list now checks the game's current skill-up
+  state for recipes that still give skill.
+- Fixed: with either option on, a recipe learned while the profession window was open did not show up until
+  another recipe was clicked. It now appears in its category right away and can be clicked, also when it was
+  learned from a trainer, and a recipe learned from the unlearned section moves up into its learned category.
+- Fixed: with either option on, a recipe you favorited or unfavorited while the window was open did not
+  move into or out of Favorites until another recipe was clicked. It now does right away.
+- New: the profession window closing by itself is being tracked down. CraftProfit now notes every time the
+  window closes (what closed it and the profession events just before), shown in `/cf blocked`. When it
+  closes soon after CraftProfit asked the game to open a recipe, you are told, and a report goes to the author
+  like a blocked-action report (`/cf report` turns that off). Using a profession from the action bar counts as
+  closing it yourself, and an event the game sends several times at once is one line.
+- Changed: a blocked report now keeps both ends of the call stack: the blocked call and what led to it, and
+  where that run of code started (a click, an event, a timer). Controller "blocked" errors are still being
+  tracked down, and the start is the part that was missing.
+
+## 0.5.18
+
+- Fixed (likely): controller players still got "blocked" errors for `SetPreferredGamepadInteractTarget()`,
+  `SpellStopCasting()` and `InteractUnit()` after using the profession window. While the controller UI is on,
+  CraftProfit no longer adds its entries to the profession window's Filter menu; Sort by profit and Profitable
+  only stay on the profit panel and in the options. With mouse and keyboard the entries are still there.
+- Changed: a blocked report now says whether the controller UI was on and when the profession Filter menu was
+  last opened.
+
+## 0.5.17
+
+- New: the options have a **Tooltips** section with a switch for every line CraftProfit adds to item
+  tooltips: the title, auction price, scan age, depth value, own scan price, normal price, cheap or high now,
+  break-even and stack totals. **Show more only while holding** (Shift, Ctrl or Alt) shows only the auction
+  price until you hold that key: hold it while you hover an item, or press it with the tooltip open to add
+  the other lines (they stay until the tooltip is drawn again).
+- Changed: the options page (Options > AddOns > CraftProfit, and `/cf options`) now looks and is laid out
+  like the game's own Options pages: the same checkboxes, dropdowns, fonts and section headers. Every option
+  sits on one line, its name on the left and its checkbox or dropdown in one column on the right. The
+  sections are Prices, Craft cost, Profession window, Auction House, Tooltips and Other. Options that
+  belong to another one are indented under it and greyed out while it is off. Hover a line for what it does.
+- New: with TradeSkillMaster, pick which TSM price CraftProfit uses. **TSM sale price**, **TSM reagent
+  cost** and the new **TSM sold per day** (in the options, under Price source) list every price source TSM
+  offers, your own TSM custom sources included. Any other TSM price string: `/cf tsm sale | cost | sold
+  <string>`, for example `/cf tsm sale first(DBMinBuyout, DBMarket)`.
+- Changed: the options only show the settings of the price source in use: the TSM prices while TSM is the
+  source (chosen, or picked by Automatic), "Sale price from own scan" while CraftProfit's own scan is.
+  Dropdowns are wider, so long choices such as TSM prices are not cut off.
+- Fixed: the options page is built the first time you open it, so options of addons that finish loading late
+  (TSM's price sources) are there.
+- Changed: every option with choices is now a dropdown (price source, sale price, Auction House cut, which
+  profit to show, what the recipe tag shows, where the profit panel goes, TSM prices), instead of a button
+  you clicked through.
+
+## 0.5.16
+
+This version fixes the "CraftProfit has been blocked" errors that 0.5.14 and 0.5.15 reported. Thanks to
+everyone whose copy sent a report.
+
+- Fixed: using an item from the bags was blocked after a visit to the Auction House, until a `/reload`. The
+  shopping list called into the Auction House window itself (switching to the Buy tab, typing into its search
+  box, clearing its result list, filling in the buy quantity). The game then counted that window as written by
+  CraftProfit; the next time it opened it opened the bags too, and every bag slot kept that mark. Searches now go
+  straight to the Auction House, and CraftProfit no longer touches the window.
+- Changed: the shopping list no longer fills in the quantity on the buy page. A line under the quantity box
+  says how many the list still needs; type it in yourself. Search results land in the Buy tab's list as before;
+  if another tab is open, a chat line says so.
+- Fixed: controller players got "blocked" errors for `SetPreferredGamepadInteractTarget()` and
+  `SpellStopCasting()`. The controller cursor could land on CraftProfit's buttons in the profession window, and
+  the game then counted its own controller handling as CraftProfit's. CraftProfit's frames (profit panel,
+  sorted recipe list, shopping list, scan button, options) are now skipped by controller navigation, so they
+  cannot be reached with a controller.
+- Fixed: "blocked" error for `IsUserOAuthed()` on the Social page of the Options window. CraftProfit's options
+  were built from the game's shared option rows; a row that had shown a CraftProfit dropdown was later reused for
+  the Discord option. The options are now CraftProfit's own page with its own buttons. A choice is a button:
+  click for the next value, right-click for the previous one; the tooltip lists them all. `/cf options` opens
+  the same page as a small window of its own.
+- Added: with TradeSkillMaster installed, the options have **TSM sale price** and **TSM reagent cost**
+  to pick which TSM price CraftProfit uses (DBMarket, DBMinBuyout, DBRecent and others). They can be changed
+  while TSM is the price source in use. Before, the TSM prices were fixed unless you edited the saved settings
+  by hand; a price string set that way stays in the list as Custom.
+- Fixed: with **Profitable only** or **Sort by profit** on, the profession window could keep rebuilding
+  itself (categories appearing and disappearing, no hover) and then close, mostly with many recipes, and the
+  game blocked an action ("UNKNOWN() blocked") right after the window opened. CraftProfit asked the game for
+  recipes on its own: the list's first recipe when the window showed one the filter hides, a click again a
+  moment later when the window was busy, and the profession's expansion line as soon as the window opened.
+  It now asks only when you click a recipe. If the window shows a recipe the filtered list hides, the list
+  just shows no selection until you click; a click while the window is still loading does nothing, click
+  again. Thanks to Vdd_rs and Sherlock for the reports.
+- Fixed: with **Sort by profit** or **Profitable only** on, clicking a recipe in someone else's profession
+  (a link from trade chat, a guild member's) opened that recipe in your own profession window. CraftProfit's
+  sorted list now steps aside when you view someone else's profession, and the game's own list is shown
+  there, unsorted. Profit tags and the profit panel still show.
+- Fixed: "saved data loaded but it holds no prices yet" showed at login when the prices come from Auctionator
+  or TSM, which do not need a CraftProfit scan. The message now only shows when CraftProfit's own scan is the
+  price source.
+- Changed: blocked-action reports now check the bag slots (the value a bag click reads), say what an action
+  bar button under the mouse does, count tooltip lines instead of listing them, and sum up CraftProfit's own
+  fields per window part, so the fields that matter fit in the report. When CraftProfit's own code made the
+  blocked call, the report now names that code.
+
+## 0.5.15
+
+- Changed: with **Profitable only** on and no price known yet (no Auction House scan), the recipe list no
+  longer looks blank: it says that prices are missing and how to get them (scan at the Auction House, or
+  `/cf profit` to turn the filter off). When prices are known but nothing makes a profit, it says that.
+- Changed: blocked-action records (`/cf blocked` and the reports to the author) now say what actually points
+  at the cause. Fields CraftProfit wrote come first, then those the bag-click reads; another addon's own frames
+  are listed once instead of field by field; the count per addon is kept. The record also lists global
+  variables CraftProfit wrote, which windows were opened earlier in the session (and when), and whether Sort
+  by profit and Profitable only were on. The 0.5.14 reports of blocked item use were filled with Auctionator's
+  fields and said nothing about CraftProfit.
+
+## 0.5.14
+
+- New: CraftProfit tells you when a newer version is out. It hears it from guild and group members who
+  already updated (addons cannot reach the internet), one chat line per session. Options: "Tell me when a
+  newer version is out".
+- New: when the game blocks an action and names CraftProfit, a report is made for the author: what
+  `/cf blocked` shows (time, function, CraftProfit version, what was on screen, the call stack, and which
+  values of the game's windows count as addon-written). It is kept in CraftProfit's saved data and handed
+  to the author's character in game when it is online. Other players' copies of CraftProfit carry it too
+  (guild and group members), so it can arrive through whoever meets the author first; once it has arrived
+  it is deleted everywhere it is offered. Nothing else is stored or sent. A chat line tells you when a
+  report is made, and `/cf report` or the option "Send error reports to the author" turns all of it off:
+  making, carrying and passing on.
+
+## 0.5.13
+
+- Fixed: "CraftProfit has been blocked" when using an item from your bags (food, for example). It happened
+  with **Sort by profit** or **Profitable only** turned on, after the bank had been opened next to the
+  profession window, and lasted until a `/reload`. Thanks to Invisible619 and forkus for the reports and logs.
+- Changed: with either option on, CraftProfit now shows its own copy of the recipe list in the same place,
+  sorted or filtered, and leaves the game's own list untouched (changing that list is what caused the
+  error). It looks and works like the normal list: search, filters, profit tags, collapsing categories,
+  Shift-click to link a recipe, right-click to set a favourite. With both options off nothing changes.
+- Changed: with **Profitable only** on, the recipe shown when the window opens is one from the list (the game
+  picks its own first recipe, which could be a hidden one).
+- Known limit: the sorted / filtered list cannot be navigated with a controller yet.
+- New: `/cf blocked taint` and `/cf blocked watch` show which values of the game's windows the game counts as
+  written by an addon (for bug reports).
+
+## 0.5.12
+
+This version does not fix the "CraftProfit has been blocked" error some players get when using an item from
+their bags. It makes the error much easier to report, so it can be found.
+
+- New: `/cf blocked` opens a window with the records as text you can copy (Ctrl+C) and paste into a report, so
+  nothing has to be typed off the chat.
+- New: each record now also says what the game was running when it blocked the action (the call stack).
+- If you get the error, please type `/cf blocked` and send what the window shows. A `/reload` clears the error
+  until it happens again.
+
+## 0.5.11
+
+- Fixed: prices seemed to be gone (no prices in tooltips, `/cf status` showing "on Unknown") when the game
+  did not give CraftProfit a realm name. Your saved prices were still there; CraftProfit was looking in an
+  empty set. It now picks your prices from ruleset and faction alone (for example `Normal-Horde`). Anything
+  you scanned while it said "Unknown" is merged in the next time you log in.
+- Fixed: a Lua error (`VendorPrices.lua:54: attempt to compare number with table`) when a saved vendor price
+  was not a plain number. Such an entry is now ignored until you visit a vendor that sells the item.
+
+## 0.5.10
+
+- Changed: holding Shift over a stack (per-item prices / stack totals) now only rewrites CraftProfit's own
+  tooltip lines instead of asking the game to rebuild the whole tooltip. The rebuild is the likely cause of
+  the "CraftProfit tried to call the protected function SetPreferredGamepadInteractTarget()" error reported
+  when opening a gamepad radial. The tooltip looks the same as before.
+- If the game still blocks an action and names CraftProfit, please send what `/cf blocked` prints.
+
+## 0.5.9
+
+- Fixed: "Use vendor price when cheaper" ignored the built-in vendor prices whenever an Auction House price
+  existed, so a reagent you had not yet seen at a vendor cost its AH price (Weak Flux 2s 15c instead of 1s).
+  Built-in prices now win when cheaper, the same as prices learned at a vendor. Learned prices are still per
+  unit (bundles divided by their size) and skip limited-stock and token-cost items.
+
 ## 0.5.8
 
 - Fixed: Salt showed a vendor price of 5c; it costs 50c. The built-in vendor prices (used until you open a

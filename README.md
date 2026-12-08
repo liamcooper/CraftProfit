@@ -46,15 +46,29 @@ can skip the scan. Pick a specific source in the options or with `/cf source`.
   sorted by profit. Filter menu, options, or `/cf ungroup`.
 - **Profitable only**: show only recipes with a craft profit above zero (losses, break-even and missing prices are hidden). Toggle it
   in the Filter menu, the options, or `/cf profit`.
+- **One list**: Options > Profession window > Recipe list. All recipes in one list without category headers;
+  Favorites stay on top, unlearned recipes last under "Unlearned".
+- **Unlearned recipes**: Options > Profession window > Show unlearned recipes. Every recipe of the profession
+  you have not learned, grey with a padlock below the divider. Click one for its reagents, craft cost, worth
+  and profit, and where to learn it (CraftPath's recorded trainers and vendors, or the recipe item you saw on
+  the Auction House).
+- **Recipe items**: a pattern, plans or schematic tooltip shows the craft cost, what the crafted item is worth
+  (N/A when it binds when picked up) and the profit.
+- **Master Chef**: cooking profits count the legacy talent's extra-result chance, with your points read from the
+  legacy tree automatically. Bartering needs nothing: vendor prices are read from the merchant window, discount included.
 - **Craft reagents I can make**: reagents you have a recipe for (Bolt of Woolen Cloth, for example) are
   priced at their own craft cost when that is cheaper than buying. This also works through chains, for
   example ore → bar → tube → finished item. Open each profession once so its recipes are known.
 - **Shopping list**: click **Shop** in the profit panel to add the recipe (times the craft count next to
   Create; right-click takes it off). At the Auction House a panel beside it lists every reagent the list needs,
   how many you already have (bags, bank, and AH purchases still in the mail), and what the rest costs. **Search all** shows every reagent you
-  still need in the Auction House results in one search, cheapest first; click a row to search just that item. `/cf shop` prints the list, `/cf shop clear` empties it.
+  still need in the Auction House results (Buy tab) in one search, cheapest first; click a row to search just that item. On the buy
+  page a line under the quantity box says how many the list still needs. `/cf shop` prints the list, `/cf shop clear` empties it.
 - **Item tooltips**: the auction price CraftProfit uses for an item, where it comes from and how old it is.
   Items read by the depth scan also show their **depth value** (see below). Turn it off with `/cf tooltip`.
+  Options > Tooltips has a switch for every line (title, auction price, scan age, depth value, own scan
+  price, normal price, cheap or high now, break-even, stack totals), and **Show more only while holding**:
+  pick Shift, Ctrl or Alt and the tooltip shows only the auction price until you hold that key.
   Over a stack in your bags, hold **Shift** to see every price as the total for the whole stack.
 - **Depth value**: the lowest buyout is easy to fake. One listing at 2s in front of 500 at 50s makes it 2s.
   The depth value is the average price of the cheapest 20% of what is listed (at most 1,000 units, at least
@@ -87,9 +101,11 @@ The older `/cp` still works for every command.
 /cf scan             scan the Auction House (it must be open), then run the depth scan
 /cf depth [on|off]   run the depth scan now (or stop it); on/off: run it after every full scan
 /cf status           price source, scan data and settings
-/cf options          open the settings panel (also under Options > AddOns > CraftProfit)
+/cf options          open the settings window (also under Options > AddOns > CraftProfit)
 /cf source <name>    auto | craftprofit | auctionator | tsm
+/cf tsm sale|cost|sold <string>   any TSM price string for sale price, reagent cost, sold per day
 /cf sort             toggle sort by profit
+/cf sort retry       sort again where CraftProfit stepped aside after the game closed the window on a click
 /cf profit           toggle listing only profitable crafts
 /cf tag <mode>       profit | margin | both
 /cf net <basis>      ah | vendor: which profit tags, sorting and the panel lead with
@@ -101,7 +117,8 @@ The older `/cp` still works for every command.
 /cf basis min|market sale price from your scans: lowest buyout, or market (depth value, else median of recent scans)
 /cf tooltip          toggle the tooltip block
 /cf shop [clear]     show (or empty) the AH shopping list
-/cf blocked [clear]  what was on screen when the game blocked an action and named CraftProfit (for bug reports)
+/cf blocked [clear]  what was on screen when the game blocked an action and named CraftProfit, in a window you can copy from (for bug reports)
+/cf report           toggle error reports to the author: such a record is kept and handed to the author in game, also via other CraftProfit users
 /cf share [import]   state of the old cross-character cache (import: merge it again)
 /cf reset confirm    wipe all scan data and settings
 ```
@@ -115,6 +132,13 @@ The older `/cp` still works for every command.
 | `auctionator` | Auctionator's scan database (run a Full Scan in Auctionator) |
 | `tsm` | TradeSkillMaster price sources (`DBMarket` etc. need TSM data for your realm) |
 
+With TSM installed, the options have **TSM sale price**, **TSM reagent cost** and **TSM sold per day**
+(default `DBMarket`, `min(DBMarket, VendorBuy)` and `DBRegionSoldPerDay`). Each lists every price source
+TSM offers, your own TSM custom sources included. They show while TSM is the price source in use.
+For any other TSM price string: `/cf tsm sale | cost | sold <string>`, for example
+`/cf tsm sale first(DBMinBuyout, DBMarket)` (TSM checks the string first; `/cf tsm sold off` uses
+CraftProfit's own scans for sold per day).
+
 ## Known limits
 
 - WoW Forever's API can change with patches. If something breaks after a patch, please report it with the
@@ -127,6 +151,8 @@ The older `/cp` still works for every command.
 - Recipes whose output is not an item (enchants, for example) show cost only.
 - The depth scan reads one item at a time and is limited by the Auction House's search throttle; the chat
   message at the end shows how long it took per item and where the time went. It reads at most 400 items per run.
+- CraftProfit's own frames (profit panel, sorted recipe list, shopping list, options) cannot be reached with a
+  controller: they are kept out of controller navigation, which otherwise made the game block actions.
 - Trainer profit tags are new and not yet tested in game. If a trainer shows no tags, please report the output
   of `/cf trainer check` (with the trainer window open).
 

@@ -44,8 +44,10 @@ CP:On("SETTINGS_CHANGED", function() Calc:Invalidate() end)
 
 -- Calc.skipSchematicCache: set by callers that price recipes nobody on the account has learned (a recipe
 -- browser can read ~1,500 of them); those would bloat the saved cache without ever being needed offline.
+-- Calc.noCache[recipeID]: one recipe kept out (unlearned recipes the recipe list shows, ProfitList.lua).
+Calc.noCache = {}
 local function CacheSchematic(recipeID, schematic)
-	if Calc.skipSchematicCache then return end
+	if Calc.skipSchematicCache or Calc.noCache[recipeID] then return end
 	if not CP.db or not CP.db.recipeCache then return end
 	local basic = BasicReagentType()
 	local slots = {}
@@ -292,6 +294,33 @@ function Calc:Compute(recipeID, depth)
 	return eco
 end
 
+-- Master Chef (Professions Legacy Tree): each point gives cooking recipes a 10% chance to create one extra
+-- result. One item extra, whatever the recipe makes (a recipe making 4 makes 5 when it procs), so the expected
+-- output grows by 0.1 per point. The points are read from the legacy tree (Legacy.lua); none are counted when
+-- the client does not say (/cf status shows what was found).
+local COOKING = 185 -- the Cooking skill line
+local cookingCache = {}
+Calc.cookingCache = cookingCache -- recipeID -> is a cooking recipe (session; tests reset it)
+
+function Calc:IsCooking(recipeID)
+	local known = cookingCache[recipeID]
+	if known ~= nil then return known end
+	local yes = false
+	local T = C_TradeSkillUI
+	if T and type(T.GetTradeSkillLineForRecipe) == "function" then
+		local ok, line, _, parent = pcall(T.GetTradeSkillLineForRecipe, recipeID)
+		yes = ok and (line == COOKING or parent == COOKING) or false
+	end
+	cookingCache[recipeID] = yes
+	return yes
+end
+
+function Calc:ExtraResult(recipeID)
+	local points = CP.Legacy and CP.Legacy:MasterChefPoints() or 0
+	if points <= 0 or not self:IsCooking(recipeID) then return 0 end
+	return math.min(points, 5) * 0.1
+end
+
 function Calc:ComputeInternal(recipeID, depth)
 	local eco = { recipeID = recipeID, reagents = {}, cost = 0, costComplete = true, missing = 0, quantity = 1, crafted = 0 }
 
@@ -307,6 +336,10 @@ function Calc:ComputeInternal(recipeID, depth)
 	local qMax = schematic.quantityMax or qMin
 	eco.quantity = (qMin + qMax) / 2
 	if eco.quantity <= 0 then eco.quantity = 1 end
+	-- what one craft surely makes (shopping list) and, with Master Chef, what it makes on average (sale, net)
+	eco.baseQuantity = eco.quantity
+	eco.extra = self:ExtraResult(recipeID)
+	if eco.extra > 0 then eco.quantity = eco.quantity + eco.extra else eco.extra = nil end
 	eco.outputItemID = GetOutputItemID(recipeID, schematic)
 
 	local basic = BasicReagentType()

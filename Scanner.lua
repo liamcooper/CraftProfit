@@ -363,7 +363,7 @@ local function CreateScanButton()
 	if Scanner.button or not AuctionHouseFrame then return end
 	if not CP.settings or not CP.settings.scanButton then return end
 
-	local b = CreateFrame("Button", "CraftProfitScanButton", AuctionHouseFrame, "UIPanelButtonTemplate")
+	local b = CP:HideFromGamepad(CreateFrame("Button", "CraftProfitScanButton", AuctionHouseFrame, "UIPanelButtonTemplate"))
 	b:SetSize(120, 22)
 	b:SetText("CraftProfit Scan")
 	b:SetScript("OnClick", function()

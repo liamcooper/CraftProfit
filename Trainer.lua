@@ -103,6 +103,8 @@ local function SameLine(a, b)
 	a, b = a:lower(), b:lower()
 	return a:find(b, 1, true) ~= nil or b:find(a, 1, true) ~= nil
 end
+-- also used for recipe items in tooltips (Tooltip.lua RecipeFor)
+Trainer.RecipeSchematic, Trainer.SameLine = RecipeSchematic, SameLine
 
 -- How well a candidate spell fits the service: nil when it is not a recipe or makes a different item.
 local function Score(spellID, s, lineName)

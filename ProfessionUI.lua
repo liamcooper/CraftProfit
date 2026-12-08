@@ -3,19 +3,14 @@
 --   * profit tag + margin on every recipe row
 --   * unit price / line total under every reagent
 --   * "Profit (Auction House):" (or "(Vendor):", per the netBasis setting) section in the recipe details
---   * optional sort-by-profit within categories (Filter dropdown, panel checkbox, /cf sort); see "Sort by profit"
---   * optional profitable-only filter (Filter dropdown, options, /cf profit); see "Profitable only"
---   * optional ungroup (Filter dropdown, /cf ungroup): drop category headers and sort one flat list
+--   * optional sort-by-profit within categories (Filter dropdown, panel checkbox, /cf sort): ProfitList.lua
+--   * optional profitable-only filter (Filter dropdown, options, /cf profit): ProfitList.lua
 
 local _, CP = ...
 local UI = {}
 CP.UI = UI
 
 local C = CP.COLORS
-
-local function After(seconds, fn)
-	if C_Timer and C_Timer.After then C_Timer.After(seconds, fn) else fn() end
-end
 -- Fixed width budget for the row tag so the recipe name always gets a predictable remainder.
 -- Rows are ~250px; Blizzard uses ~21px (skill-up arrow) + the "[n]" craftable count.
 local TAG_WIDTH = { profit = 46, margin = 40, both = 84 }
@@ -518,6 +513,7 @@ local function DockFrame(p, form)
 		if ButtonFrameTemplate_HideButtonBar then pcall(ButtonFrameTemplate_HideButtonBar, f) end
 	end
 	if f.CloseButton then f.CloseButton:Hide() end
+	CP:HideFromGamepad(f)
 	if f.Inset then f.Inset:Hide() end -- the panel draws on the window's own background, like the output log
 	local title = (f.TitleContainer and f.TitleContainer.TitleText) or f.TitleText
 	if title then title:SetText(dockTitle) elseif f.SetTitle then pcall(f.SetTitle, f, dockTitle) end
@@ -850,7 +846,7 @@ local function LayoutPanel(p)
 end
 
 local function CreatePanel(form)
-	local p = CreateFrame("Frame", "CraftProfitPanel", form)
+	local p = CP:HideFromGamepad(CreateFrame("Frame", "CraftProfitPanel", form))
 	p:SetSize(PANEL_MAX_WIDTH, PANEL_HEIGHT)
 	p:SetFrameLevel(form:GetFrameLevel() + 5)
 
@@ -978,7 +974,10 @@ local function CreatePanel(form)
 			GameTooltip:AddDoubleLine("Vendor net", eco.vendorNet and CP:FormatMoney(eco.vendorNet, { sign = true }) or "-", 0.8, 0.8, 0.8, 1, 1, 1)
 			GameTooltip:AddDoubleLine("Sold per day", eco.soldPerDay and string.format("%.1f", eco.soldPerDay) or "-", 0.8, 0.8, 0.8, 1, 1, 1)
 		end
-		if eco.quantity and eco.quantity ~= 1 then
+		if eco.extra then
+			GameTooltip:AddLine(string.format("Output per craft: %g on average (%g + Master Chef %d%% chance of one more)",
+				eco.quantity, eco.baseQuantity, math.floor(eco.extra * 100 + 0.5)), 1, 1, 1, true)
+		elseif eco.quantity and eco.quantity ~= 1 then
 			GameTooltip:AddLine(string.format("Output per craft: %g", eco.quantity), 1, 1, 1)
 		end
 		if eco.cut then
@@ -1147,8 +1146,17 @@ function UI:UpdateDetail(form, recipeInfo)
 	local shortText = ageText
 	local source = CP.Sources:Resolve()
 	if source and source.key ~= "craftprofit" then
-		shortText = eco.age and CP:FormatAge(eco.age) or "no data"
-		ageText = source.name .. " \194\183 " .. shortText
+		-- TSM does not say how old its prices are: a price with no age is just the source's name, and "no data"
+		-- is kept for a recipe whose product has no sale price (a player read "no data" next to a TSM price)
+		if eco.age then
+			shortText = CP:FormatAge(eco.age)
+			ageText = source.name .. " \194\183 " .. shortText
+		elseif eco.saleUnit then
+			shortText, ageText = source.name, source.name
+		else
+			shortText = "no data"
+			ageText = source.name .. " \194\183 " .. shortText
+		end
 	end
 	p.cpAgeFull, p.cpAgeShort = ageText, shortText
 
@@ -1237,585 +1245,39 @@ function UI:ReinitForm()
 end
 
 ---------------------------------------------------------------------------
--- Sort by profit
+-- Sort by profit / Profitable only
 ---------------------------------------------------------------------------
 
--- How it stays out of the default UI's way:
---   * Only the sort comparator of category nodes is swapped, through the tree node's own SetSortComparator
---     (the same call Blizzard uses when it builds the list). Nothing is inserted, removed or re-parented, so
---     categories, favorites, the unlearned divider, padding rows and collapse state are untouched.
---   * Within a category only recipe rows that both have a profit are reordered (highest net first, recipes
---     without a price after them). Every other comparison, and every tie, is answered by Blizzard's own
---     comparator, so headers and unpriced recipes keep the default order.
---   * Turning it off puts Blizzard's comparator back on the same nodes; the next list Blizzard builds (search,
---     filter, new profession) uses its own order anyway.
---   * We never call Blizzard's page or list Init; the current list is re-sorted in place.
--- The tree caches its flattened row list; node:Sort() does not clear that cache (TreeListDataProvider.lua),
--- so after sorting the provider is invalidated, which is what makes the ScrollBox show the new order.
+-- Both are shown by ProfitList.lua: a list of our own, drawn in the place of Blizzard's recipe list and built
+-- from it by reading only. Blizzard's list itself is never sorted, filtered or refreshed from here: whatever
+-- an addon writes into it is marked addon-written by the game, the profession window spreads that mark to
+-- everything it sets up next, and protected actions that later read such a value are blocked (0.5.11:
+-- UseContainerItem after the bank was opened next to the profession window).
 
-local blizzardSort -- Blizzard SortCategoryData only (safe with recipe children). Never SortRootData —
--- that indexes .categoryInfo unconditionally and blows up on a flat recipe list (Blizzard_Professions.lua:779).
-
-local function ProfitComparator(lhs, rhs)
-	local a, b = NodeData(lhs), NodeData(rhs)
-	local ar, br = a and a.recipeInfo, b and b.recipeInfo
-	-- Recipe rows: always compare by profit (within a category, or across a flattened list).
-	if ar and br and not a.categoryInfo and not b.categoryInfo then
-		local sameBucket = CP.settings.ungroupRecipes or (a.order or 0) == (b.order or 0)
-		if sameBucket then
-			local pa, pb = UI:GetNet(ar.recipeID), UI:GetNet(br.recipeID)
-			if pa ~= pb then
-				if pa == nil then return false end
-				if pb == nil then return true end
-				return pa > pb
-			end
-			return strcmputf8i(ar.name or "", br.name or "") < 0
-		end
-	end
-	-- Both category headers: Blizzard's category order is fine.
-	if a and a.categoryInfo and b and b.categoryInfo and blizzardSort then
-		return blizzardSort(lhs, rhs)
-	end
-	-- Categories before recipes / padding; never call SortRootData here.
-	if (a and a.categoryInfo) or (b and b.categoryInfo) then
-		return (a and a.categoryInfo and not (b and b.categoryInfo)) and true or false
-	end
-	local ao, bo = a and a.order or 0, b and b.order or 0
-	if ao ~= bo then return ao < bo end
-	return strcmputf8i((ar and ar.name) or "", (br and br.name) or "") < 0
-end
-
--- Applies (or removes) the profit order on a recipe list data provider. Returns true when it re-sorted.
-function UI:ApplySort(dataProvider)
-	if not dataProvider or type(dataProvider.EnumerateEntireRange) ~= "function" then return false end
-	-- A flattened list is useless unless it is sorted by profit; ungroup implies that order.
-	local want = (CP.settings.sortByProfit or CP.settings.ungroupRecipes) and true or false
-	local changed = false
-	local ok, err = pcall(function()
-		local nodes = {}
-		for _, node in dataProvider:EnumerateEntireRange() do
-			local d = NodeData(node)
-			if d and d.categoryInfo and type(node.SetSortComparator) == "function" then
-				table.insert(nodes, node)
-				local current = node.sortComparator
-				if current and current ~= ProfitComparator then blizzardSort = current end
-			end
-		end
-		-- Flat list: recipes sit under the root, so sort that node too.
-		local root = type(dataProvider.GetRootNode) == "function" and dataProvider:GetRootNode() or nil
-		if root and type(root.SetSortComparator) == "function" then
-			table.insert(nodes, root)
-			-- Do not capture root.sortComparator (SortRootData) — it crashes on recipe rows.
-		end
-		for _, node in ipairs(nodes) do
-			if want then
-				node:SetSortComparator(ProfitComparator, false, false) -- also re-sorts with fresh prices
-				changed = true
-			elseif node.sortComparator == ProfitComparator and blizzardSort then
-				node:SetSortComparator(blizzardSort, false, false)
-				changed = true
-			end
-		end
-	end)
-	if not ok then CP:Debug("sort failed: %s", tostring(err)) end
-	if changed and type(dataProvider.Invalidate) == "function" then
-		local ok2, err2 = pcall(dataProvider.Invalidate, dataProvider)
-		if not ok2 then CP:Debug("sort refresh failed: %s", tostring(err2)) end
-	end
-	return changed
-end
-
--- Re-sorts the list that is on screen (no rebuild).
-function UI:ResortList()
-	local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
-	local scrollBox = page and page.RecipeList and page.RecipeList.ScrollBox
-	if not scrollBox or type(scrollBox.GetDataProvider) ~= "function" then return false end
-	return self:ApplySort(scrollBox:GetDataProvider())
+-- Rebuilds our list from the one on screen (or hides it when both options are off).
+-- asked: the player changed one of the list's options just now. In a window where our list steps aside
+-- (ProfitList.lua, Aside) the change shows nothing, so the line that says why is put on screen again.
+function UI:RefreshProfitList(dataProvider, asked)
+	local list = self.ProfitList
+	if not list then return false end
+	if asked then list.asideShown = nil end
+	return list:Refresh(dataProvider)
 end
 
 function UI:SetSortByProfit(enabled)
 	CP.settings.sortByProfit = enabled and true or false
 	CP.touched.sortByProfit = true -- keep the choice if a late-loaded database is adopted
-	self:ResortList()
+	self:RefreshProfitList(nil, true)
 	local form = ProfessionsFrame and ProfessionsFrame.CraftingPage and ProfessionsFrame.CraftingPage.SchematicForm
 	if form and form.cpPanel then form.cpPanel.SortCheck:SetChecked(CP.settings.sortByProfit) end
 	CP:Fire("SORT_CHANGED", CP.settings.sortByProfit)
 end
 
----------------------------------------------------------------------------
--- Profitable only
----------------------------------------------------------------------------
-
--- Shows only recipes with a known net above zero (the one the row tag shows):
---   * Recipe rows that lose or break even are hidden, and so are recipes without a net (a reagent or the
---     output has no price, or nothing sellable is made): an unknown result is not shown as profitable.
---   * Rows are taken out of the list Blizzard built with the tree's own node:Remove (no invalidation per
---     node; the provider is invalidated once at the end). A category left without recipes also loses its
---     padding rows; a category left with nothing loses its header; the unlearned divider goes when no
---     unlearned category is left. Only what this filter emptied is removed, never anything Blizzard kept.
---   * The removed nodes are remembered for the list on screen and put back first on every pass (the same node
---     objects, so children and collapse state survive). So new prices, the AH / vendor basis, an override
---     and turning the filter off all work on the list that is on screen.
---   * We never call Blizzard's page or list Init (see "Sort by profit").
-
--- Only the list on screen is remembered: Blizzard builds a new provider for every rebuild and drops the old
--- one, so state for an older provider is simply forgotten (a weak table would not free it: the nodes point
--- back at their provider).
-local hiddenFor, hiddenList -- data provider, { { parent, node, index }, ... }
-local rebuildingList = false
-
--- Rebuild the recipe ScrollBox from Blizzard's grouped tree. page:Init is often a no-op while the
--- same profession stays open (so Filter toggles did nothing after the first apply); regenerating
--- via GenerateCraftingDataProvider always fires SetDataProvider and our filter/ungroup/sort hooks.
-function UI:RebuildList()
-	if rebuildingList then return end
-	local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
-	if not page or not page.professionInfo or not ProfessionsFrame:IsShown() then return end
-	rebuildingList = true
-	local ok, err = pcall(function()
-		local info = page.professionInfo
-		local scrollBox = page.RecipeList and page.RecipeList.ScrollBox
-		local professionID = info.professionID or info.skillLineID
-		if scrollBox and Professions and type(Professions.GenerateCraftingDataProvider) == "function" and professionID then
-			local searching = false
-			local box = page.RecipeList.SearchBox
-			if box and box.GetText then
-				local text = box:GetText()
-				searching = text ~= nil and text ~= ""
-			end
-			local dataProvider = Professions.GenerateCraftingDataProvider(professionID, searching)
-			scrollBox:SetDataProvider(dataProvider)
-		elseif type(page.Init) == "function" then
-			page:Init(info)
-		end
-	end)
-	rebuildingList = false
-	if not ok then CP:Debug("list rebuild failed: %s", tostring(err)) end
-end
-
--- Puts every node the filter took out of `dataProvider` back. Returns the nodes that were hidden (a set) or nil.
-local function RestoreHidden(dataProvider)
-	local hidden = hiddenFor == dataProvider and hiddenList or nil
-	hiddenFor, hiddenList = nil, nil
-	if not hidden then return nil end
-	local was, parents = {}, {}
-	for i = #hidden, 1, -1 do -- reverse order: a header goes back before the rows that were taken out of it
-		local h = hidden[i]
-		local nodes = h.parent:GetNodes()
-		table.insert(nodes, math.min(h.index, #nodes + 1), h.node)
-		parents[h.parent] = true
-		was[h.node] = true
-	end
-	-- The parent's own comparator (Blizzard's, or ours while sorting by profit) puts them back in place.
-	for parent in pairs(parents) do
-		if parent.sortComparator then table.sort(parent:GetNodes(), parent.sortComparator) end
-	end
-	return was
-end
-
-local function FilteredOut(data)
-	local net = UI:GetNet(data.recipeInfo.recipeID)
-	return net == nil or net <= 0
-end
-
-local function Hide(parent, child, hidden)
-	for index, n in ipairs(parent:GetNodes()) do
-		if n == child then
-			parent:Remove(child, true) -- TreeNodeMixin:Remove(node, skipInvalidation)
-			hidden[#hidden + 1] = { parent = parent, node = child, index = index }
-			return
-		end
-	end
-end
-
--- Hides the losing recipes under `node` (the root or a category), depth first. Returns whether the node still
--- shows a recipe, and whether this filter removed anything below it.
-local function FilterNode(node, hidden)
-	local drop, paddings = {}, {}
-	local hasRecipe, hasCategory, removed = false, false, false
-	for _, child in ipairs(node:GetNodes() or {}) do
-		local d = NodeData(child)
-		if d and d.categoryInfo then
-			local shows, sub = FilterNode(child, hidden)
-			removed = removed or sub
-			if shows or not sub then hasCategory = true else drop[#drop + 1] = child end
-		elseif d and d.recipeInfo and d.recipeInfo.recipeID then
-			if FilteredOut(d) then drop[#drop + 1] = child else hasRecipe = true end
-		elseif d and (d.topPadding or d.bottomPadding) then
-			paddings[#paddings + 1] = child
-		end
-	end
-	if #drop > 0 then removed = true end
-	if removed and not hasRecipe then
-		for _, p in ipairs(paddings) do drop[#drop + 1] = p end
-	end
-	for _, child in ipairs(drop) do Hide(node, child, hidden) end
-	return hasRecipe or hasCategory, removed
-end
-
--- Applies (or removes) the filter on a recipe list data provider. Returns true when the visible rows changed.
-function UI:ApplyFilter(dataProvider)
-	if not dataProvider then return false end
-	local want = CP.settings.profitableOnly and true or false
-	if not want and hiddenFor ~= dataProvider then return false end
-	if type(dataProvider.GetRootNode) ~= "function" then return false end
-	local changed = false
-	local ok, err = pcall(function()
-		local was = RestoreHidden(dataProvider)
-		local hidden = {}
-		if want then
-			hiddenFor, hiddenList = dataProvider, hidden -- recorded as we go, so an error cannot lose rows
-			local root = dataProvider:GetRootNode()
-			local _, removed = FilterNode(root, hidden)
-			-- the unlearned divider only makes sense above an unlearned category
-			if removed then
-				local divider, unlearned
-				for _, child in ipairs(root:GetNodes() or {}) do
-					local d = NodeData(child)
-					if d and d.isDivider then divider = child end
-					if d and d.categoryInfo and d.categoryInfo.unlearned then unlearned = true end
-				end
-				if divider and not unlearned then Hide(root, divider, hidden) end
-			end
-		end
-		if #hidden == 0 then hiddenFor, hiddenList = nil, nil end
-		-- changed unless exactly the same rows were hidden again
-		local same = (was ~= nil) == (#hidden > 0)
-		if same and was then
-			local n = 0
-			for _ in pairs(was) do n = n + 1 end
-			same = n == #hidden
-			for _, h in ipairs(hidden) do
-				if not was[h.node] then same = false break end
-			end
-		end
-		changed = not same
-	end)
-	if not ok then CP:Debug("filter failed: %s", tostring(err)) end
-	if changed and type(dataProvider.Invalidate) == "function" then
-		local ok2, err2 = pcall(dataProvider.Invalidate, dataProvider)
-		if not ok2 then CP:Debug("filter refresh failed: %s", tostring(err2)) end
-	end
-	return changed
-end
-
--- Re-filters the list that is on screen (no rebuild).
-function UI:RefilterList()
-	local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
-	local list = page and page.RecipeList
-	local scrollBox = list and list.ScrollBox
-	if not scrollBox or type(scrollBox.GetDataProvider) ~= "function" then return false end
-	local dataProvider = scrollBox:GetDataProvider()
-	if not self:ApplyFilter(dataProvider) then return false end
-	-- rows that came back may carry the other comparator if the sort was toggled while they were hidden
-	self:ApplySort(dataProvider)
-	if list.NoResultsText and type(dataProvider.IsEmpty) == "function" then
-		list.NoResultsText:SetShown(dataProvider:IsEmpty())
-	end
-	return true
-end
-
 function UI:SetProfitableOnly(enabled)
 	CP.settings.profitableOnly = enabled and true or false
 	CP.touched.profitableOnly = true -- keep the choice if a late-loaded database is adopted
-	if CP.settings.ungroupRecipes then
-		-- the flat list is built from the filtered rows, so it has to be rebuilt
-		self:RebuildFlatList()
-	else
-		self:RefilterList()
-	end
+	self:RefreshProfitList(nil, true)
 	CP:Fire("FILTER_CHANGED", CP.settings.profitableOnly)
-end
-
----------------------------------------------------------------------------
--- Ungroup recipes
----------------------------------------------------------------------------
-
--- Builds a flat CreateTreeDataProvider (no category headers) sorted by profit, and installs it
--- in one SetDataProvider call. Favorites duplicates are dropped.
---
--- Important for flicker: never put the grouped Blizzard tree on screen first when ungroup is on.
--- Generate it in memory, flatten, then swap once. A single debounced next-frame pass catches the
--- case where Forever restores groups after our swap (without the old 4-timer hammer).
-
-local ungroupApplying = false
-local ungroupQueued = false
--- OpenRecipe rebuilds the recipe list via ProcessOpenRecipeResponse → SetDataProvider.
--- Without this guard, InstallFlatProvider → OpenRecipe → ApplyUngroup → InstallFlatProvider
--- recurses until TreeListDataProvider:GetLinearized hits a C stack overflow (esp. with
--- Profitable only, where the flat set and the fresh grouped tree disagree on membership).
-local restoringSelection = false
-
-local function IsProfitableKeep(recipeID)
-	if not CP.settings.profitableOnly then return true end
-	local net = UI:GetNet(recipeID)
-	-- Same rule as FilteredOut in the profitable-only filter: only a positive net is kept.
-	return net ~= nil and net > 0
-end
-
-local function CollectRecipeInfos(dataProvider)
-	local seen = {}
-	if type(dataProvider.EnumerateEntireRange) ~= "function" then return {} end
-	for _, node in dataProvider:EnumerateEntireRange() do
-		local d = NodeData(node)
-		if d and d.recipeInfo and d.recipeInfo.recipeID and not d.categoryInfo then
-			local info = d.recipeInfo
-			local id = info.recipeID
-			local prev = seen[id]
-			-- Prefer the normal row over the Favorites duplicate.
-			if not prev or (prev.favoritesInstance and not info.favoritesInstance) then
-				seen[id] = info
-			end
-		end
-	end
-	local list = {}
-	for _, info in pairs(seen) do
-		if IsProfitableKeep(info.recipeID) then
-			list[#list + 1] = info
-		end
-	end
-	table.sort(list, function(a, b)
-		local pa, pb = UI:GetNet(a.recipeID), UI:GetNet(b.recipeID)
-		if pa ~= pb then
-			if pa == nil then return false end
-			if pb == nil then return true end
-			return pa > pb
-		end
-		return strcmputf8i(a.name or "", b.name or "") < 0
-	end)
-	return list
-end
-
-local function ProviderHasCategories(dataProvider)
-	if not dataProvider or type(dataProvider.EnumerateEntireRange) ~= "function" then return false end
-	for _, node in dataProvider:EnumerateEntireRange() do
-		local d = NodeData(node)
-		if d and d.categoryInfo then return true end
-	end
-	return false
-end
-
-local function RecipeScrollBox()
-	local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
-	return page and page.RecipeList and page.RecipeList.ScrollBox
-end
-
-local function SearchingRecipes(page)
-	local box = page and page.RecipeList and page.RecipeList.SearchBox
-	if box and box.GetText then
-		local text = box:GetText()
-		return text ~= nil and text ~= ""
-	end
-	return false
-end
-
-local function BuildFlatProvider(sourceProvider)
-	if type(CreateTreeDataProvider) ~= "function" or not sourceProvider then return nil, 0 end
-	-- Do not ApplyFilter/Remove on the source tree: that mutates Blizzard's provider mid-flight
-	-- and makes the on-screen flat set disagree with the next grouped rebuild (OpenRecipe loop).
-	local recipes = CollectRecipeInfos(sourceProvider)
-	if #recipes == 0 then return nil, 0 end
-	local flat = CreateTreeDataProvider()
-	local root = flat:GetRootNode()
-	-- Install our comparator before Insert: the default root sorter is SortRootData, which
-	-- assumes every child has categoryInfo and errors on recipe rows (line 779).
-	if type(root.SetSortComparator) == "function" then
-		root:SetSortComparator(ProfitComparator, false, true)
-	end
-	for _, info in ipairs(recipes) do
-		local copy = (CopyTable and CopyTable(info)) or info
-		root:Insert({ recipeInfo = copy, order = 0, group = 1 })
-	end
-	if type(root.Sort) == "function" then root:Sort() end
-	return flat, #recipes
-end
-
-local function CurrentRecipeID()
-	local form = ProfessionsFrame and ProfessionsFrame.CraftingPage and ProfessionsFrame.CraftingPage.SchematicForm
-	if not (form and type(form.GetRecipeInfo) == "function") then return nil end
-	local info = form:GetRecipeInfo()
-	return info and info.recipeID or nil
-end
-
--- Signature of the flat list we would install from this provider (favorites de-duped,
--- profitable-only applied in memory). Used so patch-vs-rebuild agrees when both toggles are on.
-local function RecipeSetSignature(dataProvider)
-	if not dataProvider then return "" end
-	local ids = {}
-	for _, info in ipairs(CollectRecipeInfos(dataProvider)) do
-		ids[#ids + 1] = info.recipeID
-	end
-	table.sort(ids)
-	return table.concat(ids, ",")
-end
-
--- Copy live fields (craftable count, etc.) from Blizzard's tree onto the flat list without
--- swapping the provider — that is what made the selected craft flash on every craft.
-local function PatchFlatRecipeInfos(flat, source)
-	local fresh = {}
-	for _, node in source:EnumerateEntireRange() do
-		local d = NodeData(node)
-		local info = d and d.recipeInfo
-		if info and info.recipeID and not info.favoritesInstance then
-			fresh[info.recipeID] = info
-		end
-	end
-	for _, node in flat:EnumerateEntireRange() do
-		local d = NodeData(node)
-		local info = d and d.recipeInfo
-		local src = info and fresh[info.recipeID]
-		if src then
-			if CopyTable then
-				d.recipeInfo = CopyTable(src)
-			else
-				for k, v in pairs(src) do info[k] = v end
-			end
-		end
-	end
-	local scrollBox = RecipeScrollBox()
-	if scrollBox and type(scrollBox.ForEachFrame) == "function" then
-		scrollBox:ForEachFrame(function(frame, elementData)
-			if frame and frame.Label and frame.SkillUps then
-				UI:UpdateRow(frame, elementData)
-			end
-		end)
-	end
-end
-
-local function InstallFlatProvider(flat)
-	local scrollBox = RecipeScrollBox()
-	if not scrollBox or not flat or type(scrollBox.SetDataProvider) ~= "function" then return false end
-	local recipeID = CurrentRecipeID()
-	local scrollPct = type(scrollBox.GetScrollPercentage) == "function" and scrollBox:GetScrollPercentage() or nil
-	ungroupApplying = true
-	scrollBox:SetDataProvider(flat)
-	ungroupApplying = false
-	-- Re-select only when the swap dropped the craft, and never from inside OpenRecipe's own
-	-- SetDataProvider → ApplyUngroup → InstallFlat re-entry (that was the C stack overflow).
-	if recipeID and not restoringSelection and CurrentRecipeID() ~= recipeID
-		and C_TradeSkillUI and C_TradeSkillUI.OpenRecipe then
-		restoringSelection = true
-		local okRestore, errRestore = pcall(function()
-			local okOpen, errOpen = pcall(C_TradeSkillUI.OpenRecipe, recipeID)
-			if not okOpen then error(errOpen) end
-			-- OpenRecipe installs a grouped tree; flatten once more without another OpenRecipe.
-			-- (The SetDataProvider hook may already have done this while restoringSelection was set.)
-			if not CP.settings.ungroupRecipes then return end
-			local grouped = type(scrollBox.GetDataProvider) == "function" and scrollBox:GetDataProvider()
-			if not (grouped and ProviderHasCategories(grouped)) then return end
-			local flatAgain = BuildFlatProvider(grouped)
-			if not flatAgain then return end
-			ungroupApplying = true
-			scrollBox:SetDataProvider(flatAgain)
-			ungroupApplying = false
-		end)
-		restoringSelection = false
-		if not okRestore then CP:Debug("ungroup reselect failed: %s", tostring(errRestore)) end
-	end
-	if scrollPct and type(scrollBox.SetScrollPercentage) == "function" then
-		After(0, function()
-			local box = RecipeScrollBox()
-			if box and type(box.SetScrollPercentage) == "function" then
-				box:SetScrollPercentage(scrollPct)
-			end
-		end)
-	end
-	return not ProviderHasCategories(scrollBox:GetDataProvider())
-end
-
--- Flatten `sourceProvider` (or the ScrollBox's current provider) into one on-screen list.
-function UI:ApplyUngroup(sourceProvider)
-	if ungroupApplying or not CP.settings.ungroupRecipes then return false end
-	local source = sourceProvider
-	local scrollBox = RecipeScrollBox()
-	if not source then
-		source = scrollBox and type(scrollBox.GetDataProvider) == "function" and scrollBox:GetDataProvider()
-	end
-	if not source or not ProviderHasCategories(source) then return false end
-
-	-- Craft / reagent updates rebuild Blizzard's grouped tree. If we already show the same
-	-- flat recipe set, patch counts in place so the selection does not flash.
-	local current = scrollBox and type(scrollBox.GetDataProvider) == "function" and scrollBox:GetDataProvider()
-	if current and not ProviderHasCategories(current)
-		and RecipeSetSignature(current) == RecipeSetSignature(source) then
-		local ok = pcall(PatchFlatRecipeInfos, current, source)
-		if ok then
-			if CP.settings.profitableOnly then self:ApplyFilter(current) end
-			self:ApplySort(current)
-			return true
-		end
-	end
-
-	local replaced = false
-	local ok, err = pcall(function()
-		local flat = BuildFlatProvider(source)
-		if not flat then return end
-		replaced = InstallFlatProvider(flat)
-	end)
-	if not ok then CP:Debug("ungroup failed: %s", tostring(err)) end
-	return replaced
-end
-
--- Fresh Blizzard tree in memory → flat list → one SetDataProvider. No grouped flash.
-function UI:RebuildFlatList()
-	if ungroupApplying or not CP.settings.ungroupRecipes then return false end
-	local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
-	if not page or not page.professionInfo or not ProfessionsFrame:IsShown() then return false end
-	local info = page.professionInfo
-	local professionID = info.professionID or info.skillLineID
-	if not (Professions and type(Professions.GenerateCraftingDataProvider) == "function" and professionID) then
-		return self:ApplyUngroup(nil)
-	end
-
-	local replaced = false
-	local ok, err = pcall(function()
-		local grouped = Professions.GenerateCraftingDataProvider(professionID, SearchingRecipes(page))
-		local scrollBox = RecipeScrollBox()
-		local current = scrollBox and type(scrollBox.GetDataProvider) == "function" and scrollBox:GetDataProvider()
-		if current and not ProviderHasCategories(current)
-			and RecipeSetSignature(current) == RecipeSetSignature(grouped) then
-			PatchFlatRecipeInfos(current, grouped)
-			if CP.settings.profitableOnly then UI:ApplyFilter(current) end
-			UI:ApplySort(current)
-			replaced = true
-			return
-		end
-		local flat = BuildFlatProvider(grouped)
-		if not flat then return end
-		replaced = InstallFlatProvider(flat)
-	end)
-	if not ok then CP:Debug("ungroup rebuild failed: %s", tostring(err)) end
-	return replaced
-end
-
--- Only acts when categories are back on screen; no-op if already flat (avoids sort flicker).
-function UI:EnsureUngrouped()
-	if not CP.settings.ungroupRecipes then return false end
-	local scrollBox = RecipeScrollBox()
-	local dp = scrollBox and type(scrollBox.GetDataProvider) == "function" and scrollBox:GetDataProvider()
-	if not dp then return false end
-	if not ProviderHasCategories(dp) then return true end
-	return self:ApplyUngroup(dp)
-end
-
-function UI:QueueEnsureUngrouped()
-	if not CP.settings.ungroupRecipes or ungroupQueued then return end
-	ungroupQueued = true
-	After(0, function()
-		ungroupQueued = false
-		if CP.settings.ungroupRecipes then UI:EnsureUngrouped() end
-	end)
-end
-
-function UI:SetUngroupRecipes(enabled)
-	CP.settings.ungroupRecipes = enabled and true or false
-	CP.touched.ungroupRecipes = true
-	if enabled then
-		self:RebuildFlatList()
-	else
-		self:RebuildList()
-	end
-	CP:Fire("UNGROUP_CHANGED", CP.settings.ungroupRecipes)
 end
 
 ---------------------------------------------------------------------------
@@ -1838,21 +1300,9 @@ function UI:RefreshAll()
 				if node then UI:UpdateRow(frame, node) end
 			end
 		end)
-		-- prices changed: re-filter (hidden rows come back when they no longer lose), then re-sort
-		if type(list.ScrollBox.GetDataProvider) == "function" then
-			local dataProvider = list.ScrollBox:GetDataProvider()
-			if CP.settings.ungroupRecipes then
-				-- Flat list: with the profit filter on, rebuild so rows that came back into profit reappear.
-				if CP.settings.profitableOnly or not (dataProvider and not ProviderHasCategories(dataProvider)) then
-					self:RebuildFlatList()
-				else
-					self:ApplySort(dataProvider)
-				end
-			elseif not self:RefilterList() and CP.settings.sortByProfit then
-				self:ApplySort(list.ScrollBox:GetDataProvider())
-			end
-		end
 	end
+	-- prices changed: our own list is rebuilt from Blizzard's (read only)
+	self:RefreshProfitList()
 
 	local form = page.SchematicForm
 	if form and form.cpPanel then
@@ -1899,29 +1349,37 @@ function UI:Setup()
 
 	hooksecurefunc(page.SchematicForm, "Init", OnFormInit)
 
+	-- Blizzard set a new list: copy it into ours (read only; see "Sort by profit / Profitable only")
 	hooksecurefunc(page.RecipeList.ScrollBox, "SetDataProvider", function(_, dataProvider)
-		if ungroupApplying then return end -- our own flat provider; do not recurse
-		if CP.settings.ungroupRecipes then
-			-- Flatten immediately so the grouped tree never paints. One next-frame check
-			-- covers Forever restoring groups; no multi-timer hammer.
-			UI:ApplyUngroup(dataProvider)
-			UI:QueueEnsureUngrouped()
-		else
-			UI:ApplyFilter(dataProvider)
-			if CP.settings.sortByProfit then UI:ApplySort(dataProvider) end
-		end
+		UI:RefreshProfitList(dataProvider)
 	end)
 
+	-- Entries in the default Filter menu. The menu builds addon entries inside securecallfunction, so this does
+	-- not taint it. (FilterDropdown.menu <- CraftProfit in 0.5.15 reports came from the window rebuilding under
+	-- CraftProfit's recipe requests made from timers, see ProfitList Select; those are gone.)
+	-- Not while the controller UI is on: 0.5.17 controller reports still had ProfessionsFrame.suspendedButton,
+	-- lockedFocus, craftingPageFooter.bindings, TabIndicators and PageUnit.activeBar written as CraftProfit's,
+	-- which is what the controller code writes when a menu opens and closes (MenuProxy.OnShow -> SuspendFrame,
+	-- OnClose -> UnsuspendFrame), and the menu's selection pass calls these entries' checked-state functions
+	-- without a barrier (DropdownButton SignalUpdate -> IsSelected). Suspected, not proven: Blocked.lua notes
+	-- when the Filter menu was opened and whether the controller UI is on, so the next reports settle it.
+	-- Controller players have the same switches on the panel and in the options.
+	local filterDropdown = page.RecipeList.FilterDropdown
+	local openEvent = DropdownButtonMixin and DropdownButtonMixin.Event and DropdownButtonMixin.Event.OnMenuOpen
+	if filterDropdown and openEvent and type(filterDropdown.RegisterCallback) == "function" then
+		-- CallbackRegistry inserts and calls callbacks behind its own barriers, like the ScrollBox one above
+		pcall(filterDropdown.RegisterCallback, filterDropdown, openEvent, function()
+			if CP.Blocked then CP.Blocked.opened["filter menu"] = time() end
+		end, UI)
+	end
 	if Menu and type(Menu.ModifyMenu) == "function" then
 		pcall(Menu.ModifyMenu, "MENU_PROFESSIONS_FILTER", function(_, rootDescription)
+			if CP:GamepadUI() then return end
 			rootDescription:CreateDivider()
 			rootDescription:CreateTitle("CraftProfit")
 			rootDescription:CreateCheckbox("Sort by profit",
 				function() return CP.settings.sortByProfit end,
 				function() UI:SetSortByProfit(not CP.settings.sortByProfit) end)
-			rootDescription:CreateCheckbox("Ungroup recipes",
-				function() return CP.settings.ungroupRecipes end,
-				function() UI:SetUngroupRecipes(not CP.settings.ungroupRecipes) end)
 			rootDescription:CreateCheckbox("Profitable only",
 				function() return CP.settings.profitableOnly end,
 				function() UI:SetProfitableOnly(not CP.settings.profitableOnly) end)
@@ -1956,11 +1414,4 @@ CP:RegisterEvent("TRADE_SKILL_SHOW", function()
 		UI.warned = true
 		CP:Print("could not find the retail profession window (ProfessionsFrame). This client's profession UI is not supported yet.")
 	end
-	if CP.settings.ungroupRecipes then UI:QueueEnsureUngrouped() end
-end)
-
-CP:RegisterEvent("TRADE_SKILL_LIST_UPDATE", function()
-	-- Blizzard rebuilds the list (and our SetDataProvider hook flattens or patches in place).
-	-- Do not force another RebuildFlatList here — that was flashing the selected craft.
-	if CP.settings.ungroupRecipes then UI:QueueEnsureUngrouped() end
 end)

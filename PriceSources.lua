@@ -99,8 +99,8 @@ function CP:GetReagentCost(itemID)
 	self:Touch(itemID)
 	local def = Sources:Resolve()
 	local ah = def and SafeCall(def, "GetCostPrice", itemID) or nil
-	local vendor, vendorKind = self.Vendor:GetPrice(itemID)
-	if vendorKind == "seed" and ah then vendor = nil end -- a seed never beats real price data
+	-- learned or built-in: either wins when cheaper (built-in prices are per unit, unlimited-stock items only)
+	local vendor = self.Vendor:GetPrice(itemID)
 	if vendor and (not ah or (self.settings.useVendorWhenCheaper and vendor < ah)) then
 		return DemoScale(vendor), "vendor"
 	end
@@ -130,8 +130,7 @@ function CP:GetReagentCostFor(itemID, quantity)
 				age = self:GetPriceAge(itemID) }
 		end
 	end
-	local vendor, vendorKind = self.Vendor:GetPrice(itemID)
-	if vendorKind == "seed" and total then vendor = nil end -- a seed never beats real price data
+	local vendor = self.Vendor:GetPrice(itemID)
 	if vendor and (not total or (self.settings.useVendorWhenCheaper and vendor * quantity <= total)) then
 		return DemoScale(vendor * quantity), DemoScale(vendor), "vendor",
 			{ source = "vendor", minPrice = vendor, covered = quantity, short = 0, full = true }
@@ -215,9 +214,65 @@ Sources:Register({
 -- TradeSkillMaster
 ---------------------------------------------------------------------------
 
+-- How old TSM's prices are. TSM_API does not say; its item tooltip shows "17 auctions (1 Hr 48 Min ago)" from the
+-- time stamps of the data its desktop app downloaded. That data reaches TSM through one global function,
+-- TSM_APPHELPER_LOAD_DATA(tag, realmOrRegion, data), called by TradeSkillMaster_AppHelper while it loads, and
+-- every block starts with "return {downloadTime=<unix time>,". CraftProfit loads after TSM (optional
+-- dependency) and before the AppHelper, so it can listen to those calls: only the time stamps are read, the
+-- data is left alone. The same blocks and the same rule as TSM's tooltip: the newest of the realm's scan
+-- blocks (for DBRegion* prices: the region's). Unknown when the AppHelper loaded first or the format changes.
+local TSM_REALM_TIME = { AUCTIONDB_NON_COMMODITY_DATA = true, AUCTIONDB_NON_COMMODITY_SCAN_STAT = true }
+local TSM_REGION_TIME = { AUCTIONDB_REGION_STAT = true, AUCTIONDB_REGION_HISTORICAL = true, AUCTIONDB_REGION_SALE = true }
+-- TSM's names for the Forever rulesets ("PvP-Horde"); CraftProfit's own are shorter (Core.lua, GetRuleset)
+local TSM_RULESET = { Hardcore = "Hardcore", RPPvP = "Roleplay PvP", RP = "Roleplay", PvP = "PvP", Normal = "Normal" }
+local tsmTimes = { realm = {}, region = {} } -- realm or region name (lower case) -> newest download time
+
+function Sources.TSMDataLoaded(tag, realmOrRegion, data)
+	if type(tag) ~= "string" or type(realmOrRegion) ~= "string" or type(data) ~= "string" then return end
+	local kind = (TSM_REALM_TIME[tag] and "realm") or (TSM_REGION_TIME[tag] and "region")
+	if not kind then return end
+	local t = tonumber(data:sub(1, 80):match("^%s*return%s*{%s*downloadTime%s*=%s*(%d+)"))
+	if not t then return end
+	local key = realmOrRegion:lower()
+	if t > (tsmTimes[kind][key] or 0) then tsmTimes[kind][key] = t end
+end
+
+function Sources:HookTSMData()
+	if self.tsmHooked or type(_G.TSM_APPHELPER_LOAD_DATA) ~= "function" or type(hooksecurefunc) ~= "function" then return end
+	self.tsmHooked = true
+	hooksecurefunc("TSM_APPHELPER_LOAD_DATA", function(...) pcall(Sources.TSMDataLoaded, ...) end)
+end
+Sources:HookTSMData()
+CP:RegisterEvent("ADDON_LOADED", function(_, name) if name == "TradeSkillMaster" then Sources:HookTSMData() end end)
+
+-- The download time behind a TSM price string: the realm's for DB* sources, the region's when it uses only
+-- DBRegion* ones, nil for anything else (own sources, vendor prices) or when the time is not known.
+function Sources.TSMDataTime(priceString)
+	if type(priceString) ~= "string" then return nil end
+	local realm, region = false, false
+	for word in priceString:lower():gmatch("%a+") do
+		if word:sub(1, 8) == "dbregion" then region = true elseif word:sub(1, 2) == "db" then realm = true end
+	end
+	if realm then
+		local ruleset = TSM_RULESET[CP:GetRuleset() or ""]
+		local faction = UnitFactionGroup and UnitFactionGroup("player")
+		if not (ruleset and faction) then return nil end
+		return tsmTimes.realm[(ruleset .. "-" .. faction):lower()]
+	end
+	if region then
+		-- the region's blocks are the ones for this client ("Forever-EU"); with one region in the data, that one
+		local only, n = nil, 0
+		for _, t in pairs(tsmTimes.region) do only, n = t, n + 1 end
+		return n == 1 and only or nil
+	end
+	return nil
+end
+
 local function TSMValue(priceString, itemID)
 	local api = _G.TSM_API
 	if not api or type(api.GetCustomPriceValue) ~= "function" then return nil end
+	-- "" is "not from TSM" (TSM sold per day: Own scans only)
+	if type(priceString) ~= "string" or priceString == "" then return nil end
 	local value = api.GetCustomPriceValue(priceString, "i:" .. itemID)
 	return value
 end
@@ -239,7 +294,11 @@ Sources:Register({
 	GetSalePrice = function(_, itemID)
 		return TSMValue(CP.settings.tsmSale, itemID)
 	end,
-	GetAge = function() return nil end,
+	GetAge = function()
+		local t = Sources.TSMDataTime(CP.settings.tsmSale)
+		if not t then return nil end
+		return math.max(0, time() - t)
+	end,
 	GetSoldPerDay = function(_, itemID)
 		-- TSM returns its sold-per-day figure as a plain number; verify scaling in game.
 		return TSMValue(CP.settings.tsmSoldPerDay, itemID)

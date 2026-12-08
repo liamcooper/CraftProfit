@@ -26,8 +26,9 @@ CP.defaults = {
 	showPanel = true,
 	panelDock = "below",          -- where the profit panel goes when the recipe pane has no room: below | right
 	sortByProfit = false,
+	showUnlearned = false,        -- recipe list: also the open profession's unlearned recipes (ProfitList.lua, Unlearned.lua)
+	recipeList = "groups",        -- profession recipe list: groups (Blizzard's categories) | flat (one list, Favorites on top)
 	profitableOnly = false,       -- profession list shows only recipes with a craft profit above zero
-	ungroupRecipes = false,       -- flatten category headers so every recipe sits in one list
 	craftIntermediates = false,   -- price reagents you can craft (learned recipe) at their own craft cost
 	craftOnlyWhenCheaper = true,  -- ...but only when that beats the buy price
 	scanButton = true,
@@ -35,6 +36,20 @@ CP.defaults = {
 	tsmCost = "min(DBMarket, VendorBuy)",
 	tsmSoldPerDay = "DBRegionSoldPerDay",
 	tooltip = true,               -- CraftProfit block (auction price, scan status) in item tooltips
+	-- which lines of that block show (Tooltip.lua KINDS)
+	tooltipTitle = true,          -- the "CraftProfit" title line (and the empty line above it)
+	tooltipPrice = true,          -- auction price
+	tooltipAge = true,            -- scan age / last scan / updated
+	tooltipDepth = true,          -- depth value
+	tooltipOwnScan = true,        -- own scan next to Auctionator / TSM prices
+	tooltipNormal = true,         -- 7-day normal price
+	tooltipNow = true,            -- cheap / high verdict
+	tooltipBreakEven = true,      -- break-even for the open recipe
+	tooltipRecipe = true,         -- on recipe items: craft cost, crafted item worth and profit of the recipe taught
+	tooltipStack = true,          -- stack line, Shift for stack totals
+	tooltipModifier = "none",     -- none | shift | ctrl | alt: every line but the price waits for that key
+	versionNotice = true,         -- one chat line when another player's copy is a newer release (Net.lua)
+	sendReports = true,           -- whisper blocked-action records to the author's characters (Net.lua)
 	debug = false,
 }
 
@@ -67,6 +82,26 @@ end
 
 function CP:Color(hex, text)
 	return "|cff" .. hex .. tostring(text) .. "|r"
+end
+
+-- True while the game's controller UI is on (Blizzard's own check; false when the client has none).
+function CP:GamepadUI()
+	local util = InputUtil
+	if not (util and type(util.IsGamepadUIEnabled) == "function") then return false end
+	local ok, on = pcall(util.IsGamepadUIEnabled)
+	return ok and on and true or false
+end
+
+-- Keeps the game's controller navigation off one of CraftProfit's frames (and everything inside it). When
+-- the controller cursor landed on a CraftProfit button, the navigation code ran CraftProfit's scripts and
+-- from then on wrote the profession window's and action bar's gamepad state as CraftProfit's, which blocked
+-- SetPreferredGamepadInteractTarget and SpellStopCasting (0.5.14 / 0.5.15 reports). Blizzard's own marker
+-- stores the flag securely; it is refused in combat, so frames are marked when created (out of combat).
+function CP:HideFromGamepad(frame)
+	if frame and type(SmartNavigation_MarkFrameIgnored) == "function" then
+		pcall(SmartNavigation_MarkFrameIgnored, frame)
+	end
+	return frame
 end
 
 ---------------------------------------------------------------------------
@@ -181,6 +216,12 @@ local function InitDB()
 	db.learned = db.learned or {}   -- charKey -> { recipeID = true } learned recipes seen on that character
 	db.realms = db.realms or {}     -- realmKey -> { prices, history, ladders, mv, purchases, lastScan }
 	ApplyDefaults(db.settings, CP.defaults)
+	db.settings.masterChef = nil -- an option of test builds: Master Chef points are read from the legacy tree
+	-- Fork setting ungroupRecipes (pre-0.6) became upstream recipeList = "flat".
+	if db.settings.ungroupRecipes then
+		db.settings.recipeList = "flat"
+		db.settings.ungroupRecipes = nil
+	end
 	CP.db = db
 	CP.settings = db.settings
 	local pack = function(live) return CP:PackDB(live) end
@@ -196,16 +237,15 @@ end
 -- Realm bucket key. GetNormalizedRealmName() can be nil early after login; then the plain realm name with
 -- spaces removed gives the same key ("Classic Beta PvP" -> "ClassicBetaPvP"), and the first good answer is
 -- kept so the key cannot change within a session.
-local realmKeyCache
 function CP:GetRealmKey()
-	if realmKeyCache then return realmKeyCache end
+	if self.realmKey then return self.realmKey end
 	local name = GetNormalizedRealmName and GetNormalizedRealmName()
 	if not name or name == "" then
 		local plain = GetRealmName and GetRealmName()
 		if plain and plain ~= "" then name = plain:gsub("[%s%-']", "") end
 	end
 	if not name or name == "" then return "Unknown" end
-	realmKeyCache = name
+	self.realmKey = name
 	return name
 end
 
@@ -247,8 +287,13 @@ end
 function CP:GetMarketKey()
 	if self.marketKey then return self.marketKey end
 	local realm, faction = self:GetRealmKey(), self:GetFaction()
-	if realm == "Unknown" or not faction then return realm end
-	self.marketKey = (self:GetRuleset() or realm) .. "-" .. faction
+	if not faction then return realm end
+	-- The realm name is only needed when the client names no ruleset. Some clients never give a realm name
+	-- (GetNormalizedRealmName and GetRealmName both empty, seen 2026-11-20): waiting for it there left every
+	-- price in an "Unknown" bucket and the saved "Normal-Horde" prices out of reach.
+	local ruleset = self:GetRuleset()
+	if not ruleset and realm == "Unknown" then return realm end
+	self.marketKey = (ruleset or realm) .. "-" .. faction
 	return self.marketKey
 end
 
@@ -525,7 +570,9 @@ function CP:PackDB(db)
 	local now = time()
 	local keep = self.touchedItems
 	local out = { packed = PACK_VERSION, packedAt = now, version = db.version, settings = db.settings, realms = {}, learned = {},
-		shareImported = db.shareImported, shopping = db.shopping, shoppingMail = db.shoppingMail, blocked = db.blocked }
+		shareImported = db.shareImported, shopping = db.shopping, shoppingMail = db.shoppingMail, blocked = db.blocked,
+		relay = db.relay, reports = db.reports, reportIds = db.reportIds, closes = db.closes, listGuard = db.listGuard,
+		legacyProbe = db.legacyProbe, probes = db.probes, recipeItems = db.recipeItems }
 	local v = {}
 	for id, price in pairs(db.vendor or {}) do v[#v + 1] = Enc(id) .. "." .. Enc(price) end
 	out.vendor = Chunks(v)
@@ -608,7 +655,9 @@ function CP:UnpackDB(p)
 	if not self:IsPacked(p) then return p end
 	local base = p.packedAt or time()
 	local db = { version = p.version, settings = p.settings or {}, vendor = {}, learned = {}, recipeCache = {}, realms = {},
-		shareImported = p.shareImported, shopping = p.shopping, shoppingMail = p.shoppingMail, blocked = p.blocked }
+		shareImported = p.shareImported, shopping = p.shopping, shoppingMail = p.shoppingMail, blocked = p.blocked,
+		relay = p.relay, reports = p.reports, reportIds = p.reportIds, closes = p.closes, listGuard = p.listGuard,
+		legacyProbe = p.legacyProbe, probes = p.probes, recipeItems = p.recipeItems }
 	Each(p.vendor, function(e)
 		local id, price = e:match("^(%w+)%.(%w+)$")
 		if id then db.vendor[Dec(id)] = Dec(price) end
@@ -805,6 +854,24 @@ local function AdoptCraftProfitDB(loaded, provisional, reason)
 	if provisional.blocked and provisional.blocked ~= loaded.blocked then
 		loaded.blocked = M.Append(loaded.blocked or {}, provisional.blocked, 20)
 	end
+	-- profession window closes (Blocked.lua), and the sessions the recipe list steps aside for (ProfitList.lua)
+	if provisional.closes and provisional.closes ~= loaded.closes then
+		loaded.closes = M.Append(loaded.closes or {}, provisional.closes, 10)
+	end
+	if provisional.legacyProbe and not loaded.legacyProbe then loaded.legacyProbe = provisional.legacyProbe end
+	if type(provisional.recipeItems) == "table" then
+		loaded.recipeItems = loaded.recipeItems or {}
+		for k, v in pairs(provisional.recipeItems) do if loaded.recipeItems[k] == nil then loaded.recipeItems[k] = v end end
+	end
+	if provisional.probes and not loaded.probes then loaded.probes = provisional.probes end
+	if provisional.listGuard and provisional.listGuard ~= loaded.listGuard then
+		loaded.listGuard = loaded.listGuard or {}
+		for key, guard in pairs(provisional.listGuard) do loaded.listGuard[key] = guard end
+	end
+	-- reports waiting to go to the author, and (on the author's characters) the ones received (Net.lua)
+	loaded.relay = loaded.relay or provisional.relay
+	loaded.reports = loaded.reports or provisional.reports
+	loaded.reportIds = loaded.reportIds or provisional.reportIds
 	loaded.shoppingMail = loaded.shoppingMail or {}
 	for char, items in pairs(provisional.shoppingMail or {}) do
 		loaded.shoppingMail[char] = loaded.shoppingMail[char] or {}
@@ -815,6 +882,10 @@ local function AdoptCraftProfitDB(loaded, provisional, reason)
 	CP.db = loaded
 	CP.settings = loaded.settings
 	ApplyDefaults(CP.settings, CP.defaults)
+	if CP.settings.ungroupRecipes then
+		CP.settings.recipeList = "flat"
+		CP.settings.ungroupRecipes = nil
+	end
 	if CP.Calc then
 		CP.Calc:Invalidate()
 		if CP.Calc.RestoreCrafts then CP.Calc:RestoreCrafts() end
@@ -998,14 +1069,17 @@ local function PrintStatus()
 	if CP.Share then CP:Print(CP.Share:Status()) end
 	local crafts = 0
 	for _ in pairs(CP.crafts or {}) do crafts = crafts + 1 end
-	CP:Print("AH cut %d%%, sale basis %s, net shown %s, sort by profit %s, ungroup %s, profitable only %s, craft intermediates %s (%d craftable items known), trainer tags %s, missing tab %s%s.",
+	CP:Print("AH cut %d%%, sale basis %s, net shown %s, sort by profit %s, recipe list %s, profitable only %s, craft intermediates %s (%d craftable items known), trainer tags %s, missing tab %s%s.",
 		math.floor(CP.settings.ahCut * 100 + 0.5), CP.settings.saleBasis, CP.settings.netBasis or "ah",
-		CP.settings.sortByProfit and "on" or "off", CP.settings.ungroupRecipes and "on" or "off",
+		CP.settings.sortByProfit and "on" or "off", CP.settings.recipeList or "groups",
 		CP.settings.profitableOnly and "on" or "off",
 		CP.settings.craftIntermediates and "on" or "off", crafts,
 		CP.settings.trainerTags and "on" or "off",
 		CP.settings.missingTab and "on" or "off",
 		(CP.Missing and CP.Missing:HasForeverMaster()) and "" or " (ForeverMaster not loaded)")
+	local chef = CP.Legacy and CP.Legacy:MasterChefPoints()
+	CP:Print("Master Chef (legacy tree): %s.", chef and string.format("%d point%s, cooking counts a %d%% chance of one extra result",
+		chef, chef == 1 and "" or "s", chef * 10) or "not found, no extra results counted")
 end
 
 local function PrintHelp()
@@ -1014,8 +1088,8 @@ local function PrintHelp()
 	CP:Print("  /cf scan - scan the Auction House (AH must be open)")
 	CP:Print("  /cf depth [on | off] - read your reagents' and outputs' listings now (on/off: after every full scan)")
 	CP:Print("  /cf source auto | craftprofit | auctionator | tsm")
-	CP:Print("  /cf sort - toggle sort recipes by profit")
-	CP:Print("  /cf ungroup - toggle flat recipe list (no category headers, sorted by profit)")
+	CP:Print("  /cf tsm sale | cost | sold <TSM price string> - any TSM price string (the options list every TSM source)")
+	CP:Print("  /cf sort - toggle sort recipes by profit (/cf sort retry: CraftProfit's recipe list again where the game closed the window on a click)")
 	CP:Print("  /cf profit - toggle listing only profitable crafts")
 	CP:Print("  /cf tag profit | margin | both - what the recipe rows show")
 	CP:Print("  /cf net ah | vendor - show profit for selling on the AH or to a vendor")
@@ -1030,6 +1104,8 @@ local function PrintHelp()
 	CP:Print("  /cf shop [clear] - show (or empty) the AH shopping list; add recipes with Shop in the profit panel")
 	CP:Print("  /cf share [import] - state of the old cross-character cache (import: merge what it still holds again)")
 	CP:Print("  /cf blocked [clear] - what was on screen when the game blocked an action and named CraftProfit")
+	CP:Print("  /cf report - toggle making, carrying and passing on reports of those blocks to the author")
+	CP:Print("  /cf legacy - with the mouse on Master Chef in the legacy tree: what the game tells about it, saved for the author")
 	CP:Print("  /cf debug - toggle debug output")
 	CP:Print("  /cf reset confirm - wipe scan data and settings")
 end
@@ -1064,12 +1140,50 @@ local function HandleSlash(input)
 		else
 			CP:Print("unknown source '%s'. Use auto, craftprofit, auctionator or tsm.", rest)
 		end
+	elseif cmd == "tsm" then
+		-- /cf tsm [sale | cost | sold] [TSM price string]: any price string, beyond what the options list
+		local which, str = rest:match("^(%S+)%s*(.-)$")
+		local keys = { sale = "tsmSale", cost = "tsmCost", sold = "tsmSoldPerDay" }
+		local key = which and keys[which:lower()]
+		if not key then
+			CP:Print("TSM prices: sale %s, cost %s, sold per day %s", CP.settings.tsmSale, CP.settings.tsmCost,
+				CP.settings.tsmSoldPerDay ~= "" and CP.settings.tsmSoldPerDay or "own scans only")
+			CP:Print("  /cf tsm sale | cost | sold <TSM price string>, e.g. /cf tsm sale first(DBMinBuyout, DBMarket) (sold off: own scans only)")
+		elseif str == "" then
+			CP:Print("give a TSM price string, e.g. /cf tsm %s DBMarket", which:lower())
+		else
+			if key == "tsmSoldPerDay" and str:lower() == "off" then str = "" end
+			local api = _G.TSM_API
+			if str ~= "" and api and type(api.IsCustomPriceValid) == "function" then
+				local ok, valid, err = pcall(api.IsCustomPriceValid, str)
+				if ok and not valid then
+					CP:Print("TSM does not take '%s': %s", str, tostring(err or "invalid price string"))
+					return
+				end
+			end
+			CP:SetSetting(key, str)
+			CP:Print("TSM %s price: %s", which:lower(), str ~= "" and str or "own scans only")
+		end
+	elseif cmd == "sort" and rest:lower() == "retry" then
+		-- the sessions the recipe list stepped aside for after the game closed the window inside a request
+		local n, aside = 0, nil
+		if CP.UI.ProfitList then n, aside = CP.UI.ProfitList:Retry() end
+		if n > 0 then
+			CP:Print("CraftProfit's recipe list is tried again on this character. If the game closes the window on a click once more, CraftProfit steps aside there again.")
+		elseif aside then
+			-- nothing was remembered: the open window is one the list never asks the game in, and it just said why
+		else
+			CP:Print("nothing to retry: CraftProfit's recipe list is not held back for any profession of this character.")
+		end
 	elseif cmd == "sort" then
 		CP.UI:SetSortByProfit(not CP.settings.sortByProfit)
 		CP:Print("sort by profit %s", CP.settings.sortByProfit and "on" or "off")
 	elseif cmd == "ungroup" then
-		CP.UI:SetUngroupRecipes(not CP.settings.ungroupRecipes)
-		CP:Print("ungroup recipes %s", CP.settings.ungroupRecipes and "on" or "off")
+		-- Kept as an alias for recipeList flat/groups (upstream "One list").
+		local flat = (CP.settings.recipeList or "groups") ~= "flat"
+		CP:SetSetting("recipeList", flat and "flat" or "groups")
+		if CP.UI and CP.UI.RefreshProfitList then CP.UI:RefreshProfitList(nil, true) end
+		CP:Print("recipe list %s", flat and "one list (flat)" or "by category")
 	elseif cmd == "profit" then
 		CP.UI:SetProfitableOnly(not CP.settings.profitableOnly)
 		CP:Print("profitable only %s", CP.settings.profitableOnly and "on" or "off")
@@ -1097,6 +1211,10 @@ local function HandleSlash(input)
 		else
 			CP:Print("usage: /cf dock below | right (now %s)", tostring(CP.settings.panelDock or "below"))
 		end
+	elseif cmd == "unlearned" then
+		if CP.Unlearned then CP.Unlearned:Check(rest) end
+	elseif cmd == "legacy" then
+		if CP.Legacy then CP.Legacy:Command(rest) end
 	elseif cmd == "trainer" then
 		if rest:lower() == "check" then
 			if CP.Trainer then CP.Trainer:Report() end
@@ -1157,7 +1275,7 @@ local function HandleSlash(input)
 		else
 			for _, r in ipairs(shop:Recipes()) do CP:Print("  %dx %s", r.n, r.name) end
 			for _, it in ipairs(shop:Items()) do
-				CP:Print("    %s  %d / %d%s", it.name, it.have + it.mail, it.need, it.missing == 0 and "  done" or (it.vendor and "  (vendor)" or ""))
+				CP:Print("    %s  %d / %d%s", it.name, it.have + it.mail, it.need, it.missing == 0 and "  done" or (it.craft and string.format("  (craft %dx)", it.crafts) or (it.vendor and "  (vendor)" or "")))
 			end
 		end
 	elseif cmd == "tooltip" then
@@ -1165,6 +1283,10 @@ local function HandleSlash(input)
 		CP:Print("item tooltip block %s", CP.settings.tooltip and "on" or "off")
 	elseif cmd == "blocked" and CP.Blocked then
 		CP.Blocked:Command(rest)
+	elseif cmd == "report" and CP.Net then
+		CP.Net:ReportCommand(rest)
+	elseif cmd == "reports" and CP.Net then
+		CP.Net:ReportsCommand(rest)
 	elseif cmd == "debug" then
 		CP:SetSetting("debug", not CP.settings.debug)
 		CP:Print("debug %s", CP.settings.debug and "on" or "off")
@@ -1211,6 +1333,9 @@ CP:RegisterEvent("PLAYER_LOGIN", function()
 	-- the console vault can show up a little after login: only complain if nothing arrived by then
 	local function ReportLoad()
 		local li = CP.loadInfo
+		-- prices from Auctionator or TSM: CraftProfit's own scan data is not needed, nothing to say
+		local def = CP.Sources:Resolve()
+		if def and def.key ~= "craftprofit" then return end
 		if li and not li.hadDB and not CP:GroupAdopted("CraftProfit") then
 			CP:Print("no saved data yet. Open the Auction House and click CraftProfit Scan to get prices (/cf for commands).")
 		elseif li and li.hadDB and li.prices == 0 then
