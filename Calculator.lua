@@ -296,8 +296,8 @@ end
 
 -- Master Chef (Professions Legacy Tree): each point gives cooking recipes a 10% chance to create one extra
 -- result. One item extra, whatever the recipe makes (a recipe making 4 makes 5 when it procs), so the expected
--- output grows by 0.1 per point. Points come from the legacy tree (Legacy.lua) when the client reports them;
--- otherwise the manual masterChefRank setting (Fawenah) is used. /cf status shows which.
+-- output grows by 0.1 per point. Points come from the legacy tree (Legacy.lua), or from masterChefRank
+-- when that Options / /cf chef override is 1–5 (Fawenah). /cf status shows which.
 local COOKING = 185 -- the Cooking skill line
 local COOKING_PROF = (Enum and Enum.Profession and Enum.Profession.Cooking) or 5
 local cookingCache = {}
@@ -338,11 +338,12 @@ function Calc:IsCooking(recipeID)
 end
 
 -- Points 0-5, and where they came from ("tree" | "manual" | nil when zero with no source).
+-- An explicit Options / /cf chef rank (>0) overrides the tree; 0 means "use the tree".
 function Calc:MasterChefPoints()
-	local fromTree = CP.Legacy and CP.Legacy:MasterChefPoints()
-	if fromTree ~= nil then return fromTree, "tree" end
 	local rank = math.max(0, math.min(5, math.floor(tonumber(CP.settings.masterChefRank) or 0)))
 	if rank > 0 then return rank, "manual" end
+	local fromTree = CP.Legacy and CP.Legacy:MasterChefPoints()
+	if fromTree ~= nil then return fromTree, "tree" end
 	return 0, nil
 end
 

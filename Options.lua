@@ -146,9 +146,9 @@ function Options:Spec()
 	Add({ kind = "check", key = "craftOnlyWhenCheaper", label = "Only when crafting is cheaper", sub = true, parent = "craftIntermediates",
 		tooltip = "Keep the buy price when buying the reagent is cheaper than crafting it. Turn off to always assume you craft it (skill-ups)." })
 	Add({ kind = "choice", key = "masterChefRank", label = "Master Chef rank (Cooking)",
-		tooltip = "Used only when the Professions Legacy Tree does not report Master Chef points. Each point gives Cooking a 10% chance of one extra item; that expected yield is already in sale price and profit. Prefer the tree when the client exposes it (/cf status).",
+		tooltip = "0 uses the Professions Legacy Tree. 1–5 overrides it (useful when the tree is missing or wrong). Each point gives Cooking a 10% chance of one extra item; that expected yield is already in sale price and profit. /cf chef [0-5] does the same.",
 		choices = {
-			{ 0, "0/5 (off)" },
+			{ 0, "From legacy tree" },
 			{ 1, "1/5 (10% chance)" },
 			{ 2, "2/5 (20% chance)" },
 			{ 3, "3/5 (30% chance)" },

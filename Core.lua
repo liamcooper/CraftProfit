@@ -29,7 +29,7 @@ CP.defaults = {
 	showUnlearned = false,        -- recipe list: also the open profession's unlearned recipes (ProfitList.lua, Unlearned.lua)
 	recipeList = "groups",        -- profession recipe list: groups (Blizzard's categories) | flat (one list, Favorites on top)
 	profitableOnly = false,       -- profession list shows only recipes with a craft profit above zero
-	masterChefRank = 0,           -- 0..5: used for Cooking extra-result chance when the legacy tree is not found
+	masterChefRank = 0,           -- 0 = use legacy tree; 1..5 = override Cooking extra-result chance
 	craftIntermediates = false,   -- price reagents you can craft (learned recipe) at their own craft cost
 	craftOnlyWhenCheaper = true,  -- ...but only when that beats the buy price
 	scanButton = true,
@@ -1081,10 +1081,11 @@ local function PrintStatus()
 	local chef, chefSrc = CP.Calc and CP.Calc:MasterChefPoints()
 	if chef and chef > 0 then
 		CP:Print("Master Chef: %d point%s (%s), cooking counts a %d%% chance of one extra result.",
-			chef, chef == 1 and "" or "s", chefSrc == "manual" and "manual setting" or "legacy tree", chef * 10)
+			chef, chef == 1 and "" or "s", chefSrc == "manual" and "manual override" or "legacy tree", chef * 10)
 	else
-		CP:Print("Master Chef: not found on the legacy tree, manual rank %d (Options or /cf chef).",
-			tonumber(CP.settings.masterChefRank) or 0)
+		local tree = CP.Legacy and CP.Legacy:MasterChefPoints()
+		CP:Print("Master Chef: 0 (%s). Set Options or /cf chef 1-5 to override.",
+			tree ~= nil and "legacy tree reports 0" or "legacy tree not found")
 	end
 end
 
@@ -1102,7 +1103,7 @@ local function PrintHelp()
 	CP:Print("  /cf dock below | right - where the profit panel goes when the recipe has no room for it")
 	CP:Print("  /cf trainer - toggle profit tags in the profession trainer window (/cf trainer check lists what each service matched)")
 	CP:Print("  /cf missing - list missing profitable recipes (needs ForeverMaster; also a side tab on the profession window)")
-	CP:Print("  /cf chef [0-5] - Master Chef rank used when the legacy tree is not found (no arg: show)")
+	CP:Print("  /cf chef [0-5] - override Master Chef rank (0 = use legacy tree; no arg: show)")
 	CP:Print("  /cf craft - toggle pricing craftable reagents at their own craft cost")
 	CP:Print("  /cf cut <percent> - auction house cut used for net profit")
 	CP:Print("  /cf basis min | market - sale price basis for own scans (market = depth value)")
@@ -1244,15 +1245,20 @@ local function HandleSlash(input)
 		local rank = tonumber(rest)
 		if rank and rank >= 0 and rank <= 5 and math.floor(rank) == rank then
 			CP:SetSetting("masterChefRank", rank)
-			CP:Print("Master Chef manual rank set to %d/5 (used when the legacy tree is not found)", rank)
+			if rank == 0 then
+				CP:Print("Master Chef override cleared; using the legacy tree when available")
+			else
+				CP:Print("Master Chef override set to %d/5 (ignores the legacy tree until you /cf chef 0)", rank)
+			end
 		elseif rest ~= "" then
-			CP:Print("usage: /cf chef [0-5]")
+			CP:Print("usage: /cf chef [0-5] (0 clears the override)")
 		end
 		local chef, chefSrc = CP.Calc and CP.Calc:MasterChefPoints()
 		if chef and chef > 0 then
-			CP:Print("Master Chef now: %d/5 from %s", chef, chefSrc == "manual" and "manual setting" or "legacy tree")
+			CP:Print("Master Chef now: %d/5 from %s", chef, chefSrc == "manual" and "manual override" or "legacy tree")
 		else
-			CP:Print("Master Chef now: 0 (tree not found, manual rank %d)", tonumber(CP.settings.masterChefRank) or 0)
+			local tree = CP.Legacy and CP.Legacy:MasterChefPoints()
+			CP:Print("Master Chef now: 0 (%s)", tree ~= nil and "legacy tree reports 0" or "legacy tree not found")
 		end
 	elseif cmd == "craft" then
 		CP:SetSetting("craftIntermediates", not CP.settings.craftIntermediates)

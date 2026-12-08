@@ -7,10 +7,10 @@
   Forever recipe catalog for trainer and Plans/Pattern recipes of the professions you have. Hover a
   row for cost, both nets and the recipe source (trainer or recipe item). Toggle with options or
   `/cf missing on|off`.
-- **Master Chef manual rank** (from [Fawenah/CraftProfit](https://github.com/Fawenah/CraftProfit)): when the
-  legacy tree does not report points, Options / `/cf chef [0-5]` sets the Cooking extra-result chance used in
-  sale price and profit. Cooking detection also accepts `GetProfessionInfoByRecipeID` (current clients), not
-  only the older skill-line API.
+- **Master Chef manual rank** (from [Fawenah/CraftProfit](https://github.com/Fawenah/CraftProfit)): Options /
+  `/cf chef [1-5]` overrides the Cooking extra-result chance used in sale price and profit; `0` uses the
+  legacy tree. Cooking detection also accepts `GetProfessionInfoByRecipeID` (current clients), not only the
+  older skill-line API.
 
 ## 0.6.3
 
