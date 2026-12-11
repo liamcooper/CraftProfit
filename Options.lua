@@ -644,6 +644,60 @@ function Options:BuildCommands(content)
 	content:SetHeight(-y + 8)
 end
 
+---------------------------------------------------------------------------
+-- Status tab: what /cf status reports (CP:StatusSections), read again every time the tab is shown
+---------------------------------------------------------------------------
+
+function Options:BuildStatus(content)
+	local width = self.PAGE_W - 2 * PAD - 20
+	content.cpPool = content.cpPool or {}
+	local pool, used = content.cpPool, 0
+	local function Text(font)
+		used = used + 1
+		local fs = pool[used]
+		if not fs then
+			fs = content:CreateFontString(nil, "OVERLAY", font)
+			fs:SetJustifyH("LEFT")
+			Call(fs, "SetWordWrap", true)
+			pool[used] = fs
+		end
+		Call(fs, "SetFontObject", font)
+		fs:ClearAllPoints()
+		fs:Show()
+		return fs
+	end
+	local y = -4
+	local ok, sections = pcall(CP.StatusSections, CP)
+	if not ok then sections = { { "Status", { "Could not be read: " .. tostring(sections) } } } end
+	for i, sec in ipairs(sections) do
+		local h = Text("GameFontNormalLarge")
+		h:SetPoint("TOPLEFT", content, "TOPLEFT", PAD + 7, y - (i == 1 and 0 or 10))
+		h:SetWidth(width)
+		h:SetText(sec[1])
+		y = y - (i == 1 and 0 or 10) - TextHeight(h) - 6
+		for _, line in ipairs(sec[2]) do
+			local fs = Text("GameFontHighlight")
+			fs:SetPoint("TOPLEFT", content, "TOPLEFT", PAD + 12, y)
+			fs:SetWidth(width - 5)
+			fs:SetText(line)
+			y = y - TextHeight(fs, math.ceil(#line / 90)) - 6
+		end
+	end
+	for i = used + 1, #pool do pool[i]:Hide() end
+	content:SetHeight(-y + 8)
+end
+
+function Options:MakeStatus(area)
+	local scroll = ScrollFrame(area)
+	scroll:SetPoint("TOPLEFT", area, "TOPLEFT", 4, -4)
+	scroll:SetPoint("BOTTOMRIGHT", area, "BOTTOMRIGHT", -24, 6)
+	local content = CreateFrame("Frame", nil, scroll)
+	content:SetSize(self.PAGE_W, 400)
+	Call(scroll, "SetScrollChild", content)
+	area.cpReady = function() self:BuildStatus(content) end
+	return area
+end
+
 -- A tab of the default Options window (MinimalTabTemplate: "Game", "AddOns"); a panel button without it.
 local function Tab(parent, text)
 	local ok, b = pcall(CreateFrame, "Button", nil, parent, "MinimalTabTemplate")
@@ -666,18 +720,21 @@ function Options:ShowTab(name)
 	if not f then return end
 	self.tab = name
 	f.OptionsArea:SetShown(name == "options")
+	f.StatusArea:SetShown(name == "status")
 	f.CommandsArea:SetShown(name == "commands")
 	f.ChangelogArea:SetShown(name == "changelog")
+	if name == "status" and f.StatusArea.cpReady then f.StatusArea.cpReady() end
 	if name == "commands" and f.CommandsArea.cpReady then f.CommandsArea.cpReady() end
 	if name == "changelog" and f.ChangelogArea.cpReady then f.ChangelogArea.cpReady() end
 	f.OptionsTab:cpSelect(name == "options")
+	f.StatusTab:cpSelect(name == "status")
 	f.CommandsTab:cpSelect(name == "commands")
 	f.ChangelogTab:cpSelect(name == "changelog")
 end
 
 -- /cf options: CraftProfit's own window (the same controls as the page in Options > AddOns), built like the
 -- game's Options window: its frame (SettingsFrameTemplate: flat background, no portrait) and tabs, "Options",
--- "Commands" and "Changelog". The older frames stand in on a client without it.
+-- "Status", "Commands" and "Changelog". The older frames stand in on a client without it.
 function Options:Open()
 	if not self.window then
 		local f
@@ -724,11 +781,14 @@ function Options:Open()
 		local tabX = portrait and 66 or 32
 		f.OptionsTab = Tab(f, "Options")
 		f.OptionsTab:SetPoint("TOPLEFT", f, "TOPLEFT", tabX, -27)
+		f.StatusTab = Tab(f, "Status")
+		f.StatusTab:SetPoint("TOPLEFT", f.OptionsTab, "TOPRIGHT", 5, 0)
 		f.CommandsTab = Tab(f, "Commands")
-		f.CommandsTab:SetPoint("TOPLEFT", f.OptionsTab, "TOPRIGHT", 5, 0)
+		f.CommandsTab:SetPoint("TOPLEFT", f.StatusTab, "TOPRIGHT", 5, 0)
 		f.ChangelogTab = Tab(f, "Changelog")
 		f.ChangelogTab:SetPoint("TOPLEFT", f.CommandsTab, "TOPRIGHT", 5, 0)
 		f.OptionsTab:SetScript("OnClick", function() Options:ShowTab("options") end)
+		f.StatusTab:SetScript("OnClick", function() Options:ShowTab("status") end)
 		f.CommandsTab:SetScript("OnClick", function() Options:ShowTab("commands") end)
 		f.ChangelogTab:SetScript("OnClick", function() Options:ShowTab("changelog") end)
 		local rule = f:CreateTexture(nil, "ARTWORK")
@@ -737,7 +797,7 @@ function Options:Open()
 		rule:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -64)
 		rule:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -64)
 
-		for _, key in ipairs({ "OptionsArea", "CommandsArea", "ChangelogArea" }) do
+		for _, key in ipairs({ "OptionsArea", "StatusArea", "CommandsArea", "ChangelogArea" }) do
 			local area = CreateFrame("Frame", nil, f)
 			area:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -70)
 			area:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 8)
@@ -745,6 +805,8 @@ function Options:Open()
 		end
 		self.window = f
 		self:MakePage(f, -4, f.OptionsArea)
+		f.StatusArea:Hide()
+		self:MakeStatus(f.StatusArea)
 		f.CommandsArea:Hide()
 		self:MakeScrollTab(f.CommandsArea, self.BuildCommands)
 		f.ChangelogArea:Hide()

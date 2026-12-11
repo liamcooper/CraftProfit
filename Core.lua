@@ -1053,26 +1053,39 @@ end
 -- Slash commands
 ---------------------------------------------------------------------------
 
-local function PrintStatus()
-	CP:Print("v%s on %s (interface %s)", CP.version, CP:GetMarketKey(),
+-- /cf status as sections { { heading, { line, ... } }, ... }: the Status tab of the options window shows
+-- them, chat only when that window cannot open
+function CP:StatusSections()
+	local out, cur = {}, nil
+	local function Section(name)
+		cur = { name, {} }
+		out[#out + 1] = cur
+	end
+	local function Line(fmt, ...)
+		cur[2][#cur[2] + 1] = select("#", ...) > 0 and string.format(fmt, ...) or fmt
+	end
+	Section("Version")
+	Line("v%s on %s (interface %s)", CP.version, CP:GetMarketKey(),
 		tostring(select(4, GetBuildInfo())))
 	local li = CP.loadInfo
 	if li then
 		local parts = {}
 		for key, n in pairs(li.realms) do table.insert(parts, key .. "=" .. n) end
 		table.sort(parts)
-		CP:Print("Loaded from disk at login: %s (%d prices, %d ladders; realms: %s). Current realm key: %s. Since: %s.",
+		Line("Loaded from disk at login: %s (%d prices, %d ladders; realms: %s). Current realm key: %s. Since: %s.",
 			li.hadDB and ("saved data found in the " .. tostring(li.from)) or "NO SAVED DATA (fresh database)", li.prices, li.ladders,
 			#parts > 0 and table.concat(parts, ", ") or "none", CP:GetMarketKey(), CP:SavedVariableStatus("CraftProfitDB"))
 	end
+	Section("Price source")
 	local active, reason = CP.Sources:Resolve()
-	CP:Print("Setting: %s | active source: %s", CP.settings.source,
+	Line("Setting: %s | active source: %s", CP.settings.source,
 		active and active.name or ("none (" .. tostring(reason) .. ")"))
 	for _, def in ipairs(CP.Sources.list) do
 		local avail = def:IsAvailable()
-		CP:Print("  %s [%s] %s", def.key, def.name,
+		Line("%s [%s] %s", def.key, def.name,
 			avail and (def:HasData() and "available, has data" or "available, no data yet") or "not installed")
 	end
+	Section("Scan data")
 	local realm = CP:GetRealmDB()
 	local n = 0
 	for _ in pairs(realm.prices) do n = n + 1 end
@@ -1081,7 +1094,7 @@ local function PrintStatus()
 	local ladders, purchases = 0, 0
 	for _ in pairs(realm.ladders or {}) do ladders = ladders + 1 end
 	for _, list in pairs(realm.purchases or {}) do purchases = purchases + #list end
-	CP:Print("Own scan: %d items, last scan %s. Price ladders: %d items. Purchases recorded: %d. Vendor prices learned: %d.", n,
+	Line("Own scan: %d items, last scan %s. Price ladders: %d items. Purchases recorded: %d. Vendor prices learned: %d.", n,
 		realm.lastScan > 0 and CP:FormatAge(time() - realm.lastScan) or "never", ladders, purchases, v)
 	local depth, histItems, histDays = 0, 0, 0
 	for _ in pairs(realm.mv or {}) do depth = depth + 1 end
@@ -1090,23 +1103,32 @@ local function PrintStatus()
 		histDays = math.max(histDays, #list)
 	end
 	local ld = CP.Scanner and CP.Scanner.lastDepth
-	CP:Print("Depth values: %d items; price history: %d items, up to %d days (a verdict needs %d). Depth scan after a full scan: %s.%s",
+	Line("Depth values: %d items; price history: %d items, up to %d days (a verdict needs %d). Depth scan after a full scan: %s.%s",
 		depth, histItems, histDays, CP.Scanner and CP.Scanner.NORMAL_MIN_DAYS or 3, CP.settings.depthScan and "on" or "off",
 		ld and string.format(" Last depth scan %s: %d of %d items in %.0fs%s.", CP:FormatAge(time() - ld.at), ld.done, ld.total,
 			ld.elapsed, ld.reason and (" (" .. ld.reason .. ")") or "") or "")
-	if CP.Share then CP:Print(CP.Share:Status()) end
+	if CP.Share then Line(tostring(CP.Share:Status())) end
+	Section("Settings")
 	local crafts = 0
 	for _ in pairs(CP.crafts or {}) do crafts = crafts + 1 end
-	CP:Print("AH cut %d%%, sale basis %s, net shown %s, sort by profit %s, profitable only %s, craft intermediates %s (%d craftable items known), trainer tags %s.",
+	Line("AH cut %d%%, sale basis %s, net shown %s, sort by profit %s, profitable only %s, craft intermediates %s (%d craftable items known), trainer tags %s.",
 		math.floor(CP.settings.ahCut * 100 + 0.5), CP.settings.saleBasis, CP.settings.netBasis or "ah",
 		CP.settings.sortByProfit and "on" or "off", CP.settings.profitableOnly and "on" or "off",
 		CP.settings.craftIntermediates and "on" or "off", crafts,
 		CP.settings.trainerTags and "on" or "off")
 	local chef = CP.Legacy and CP.Legacy:MasterChefPoints()
-	CP:Print("Master Chef (legacy tree): %s.", chef and (CP.settings.masterChef == false
+	Line("Master Chef (legacy tree): %s.", chef and (CP.settings.masterChef == false
 		and string.format("%d point%s, not counted (option off)", chef, chef == 1 and "" or "s")
 		or string.format("%d point%s, food and drink count a %d%% chance of one extra result", chef, chef == 1 and "" or "s", chef * 10))
 		or "not found, no extra results counted")
+	return out
+end
+
+local function PrintStatus()
+	if CP.Options and CP.Options.OpenTab and CP.Options:OpenTab("status") then return end
+	for _, sec in ipairs(CP:StatusSections()) do
+		for _, line in ipairs(sec[2]) do CP:Print("%s", line) end
+	end
 end
 
 -- every slash command with what it does: the Commands tab of the options window lists them (/cf, /cf help)

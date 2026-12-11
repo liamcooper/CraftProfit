@@ -5,6 +5,12 @@ local _, CP = ...
 CP.CHANGELOG = [[
 # Changelog
 
+## 0.6.7
+
+- New: a Status tab in the options window shows what CraftProfit is working with: the price source in use,
+  how old your scan is, how many prices and vendor prices it knows, your settings and Master Chef. /cf status
+  opens it instead of printing to chat, and it is read again every time you open it.
+
 ## 0.6.6
 
 - New: a Commands tab in the options window lists every CraftProfit command with what it does. Typing /cf or
