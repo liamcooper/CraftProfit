@@ -892,9 +892,29 @@ function List:AddUnlearned(items)
 end
 
 -- An unlearned recipe of ours: the click shows CraftProfit's page for it instead of asking the game.
+-- The unlearned list is read once per profession and session, and what was learned with the window open is
+-- forgotten when it closes, so a recipe learned at a trainer with the window closed stayed "not learned" and
+-- could not be opened to craft (reported 2026-12-11, Bolt of Woolen Cloth). The game is asked again here: a
+-- recipe it now calls learned leaves our unlearned list, and the list is read again at the next draw.
 function List:IsUnlearned(recipeID)
-	return recipeID ~= nil and self.unlearnedSet ~= nil and self.unlearnedSet[recipeID] ~= nil
-		and not (self.learned and self.learned[recipeID]) and true or false
+	if recipeID == nil or self.unlearnedSet == nil or self.unlearnedSet[recipeID] == nil then return false end
+	if self.learned and self.learned[recipeID] then return false end
+	local T = C_TradeSkillUI
+	if T and T.GetRecipeInfo then
+		local ok, info = pcall(T.GetRecipeInfo, recipeID)
+		if ok and type(info) == "table" and info.learned then
+			self:ForgetUnlearned(recipeID)
+			return false
+		end
+	end
+	return true
+end
+
+-- A recipe was learned: its schematic may be saved again, and the unlearned list is read again at the next draw.
+function List:ForgetUnlearned(recipeID)
+	local noCache = CP.Calc and CP.Calc.noCache
+	if noCache and recipeID then noCache[recipeID] = nil end
+	self.unlearnedCache, self.unlearnedSet = nil, nil
 end
 
 function List:ShowUnlearned(recipeID)
@@ -2004,6 +2024,7 @@ function List:QueueScan()
 end
 
 CP:RegisterEvent("NEW_RECIPE_LEARNED", function(_, recipeID, _, baseRecipeID)
+	List:ForgetUnlearned(baseRecipeID or recipeID) -- also with the window closed (a trainer): the next draw reads them again
 	List:Learned(recipeID, baseRecipeID)
 	List:QueueScan()
 end)

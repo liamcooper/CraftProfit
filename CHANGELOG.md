@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.8
+
+- Fixed: with Show unlearned recipes on, a recipe you learned at a trainer stayed "not learned" in the recipe
+  list. Clicking it showed the not-learned page instead of letting you craft it, until you turned the option
+  off. CraftProfit now checks with the game when you click, and reads the unlearned recipes again after you
+  learn one. Thanks to aisenfaire for the report.
+
 ## 0.6.7
 
 - New: a Status tab in the options window shows what CraftProfit is working with: the price source in use,
