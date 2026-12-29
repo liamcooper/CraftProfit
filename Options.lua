@@ -147,16 +147,6 @@ function Options:Spec()
 		tooltip = "Keep the buy price when buying the reagent is cheaper than crafting it. Turn off to always assume you craft it (skill-ups)." })
 	Add({ kind = "check", key = "masterChef", label = "Count Master Chef",
 		tooltip = "Cooking: count the Master Chef legacy talent's chance of one extra food or drink (10% per point, read from your legacy tree) in the sale and profit. Turn off to see what a recipe is worth without it. Campfires and ovens never get the extra result." })
-	Add({ kind = "choice", key = "masterChefRank", label = "Master Chef rank (Cooking)", sub = true, parent = "masterChef",
-		tooltip = "0 uses the Professions Legacy Tree. 1–5 overrides it (useful when the tree is missing or wrong). Each point gives Cooking food and drink a 10% chance of one extra item; that expected yield is already in sale price and profit. /cf chef [0-5] does the same.",
-		choices = {
-			{ 0, "From legacy tree" },
-			{ 1, "1/5 (10% chance)" },
-			{ 2, "2/5 (20% chance)" },
-			{ 3, "3/5 (30% chance)" },
-			{ 4, "4/5 (40% chance)" },
-			{ 5, "5/5 (50% chance)" },
-		} })
 
 	Add({ kind = "header", label = "Profession window" })
 	Add({ kind = "choice", key = "netBasis", label = "Show profit for selling to",
@@ -165,7 +155,7 @@ function Options:Spec()
 	Add({ kind = "check", key = "showRowTags", label = "Profit tags in the recipe list", tooltip = "Show a profit tag on every recipe row." })
 	Add({ kind = "choice", key = "rowTag", label = "Tag shows", sub = true, parent = "showRowTags",
 		tooltip = "Rows are narrow; the profit alone leaves the most room for recipe names. Full numbers are always in the profit panel.",
-		choices = { { "profit", "Net profit (+12.4g)" }, { "margin", "Margin (+27%)" }, { "both", "Profit and margin" } } })
+		choices = { { "profit", "Net profit (+12.4g)" }, { "margin", "Margin (+27%)" }, { "both", "Profit and margin" }, { "gph", "Gold per hour (+128g/h)" } } })
 	Add({ kind = "choice", key = "recipeList", label = "Recipe list", onSet = function() CP.UI:RefreshProfitList(nil, true) end,
 		tooltip = "How the profession window lists recipes. One list: every recipe in one list sorted by name (or by profit with Sort recipes by profit on), without the category headers. Favorites stay on top, recipes you have not learned go last under Unlearned.",
 		choices = { { "groups", "By category" }, { "flat", "One list" } } })

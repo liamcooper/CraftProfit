@@ -271,15 +271,15 @@ function Calc:GetNet(recipeID)
 end
 
 -- The net to show for an economics table, by the netBasis setting (or `basis`): "ah" = auction net,
--- "vendor" = sold to a merchant. Returns net, margin, kind ("ah" | "vendor").
+-- "vendor" = sold to a merchant. Returns net, margin, kind ("ah" | "vendor"), gph.
 function Calc:PickNet(eco, basis)
 	if not eco then return nil end
 	basis = basis or (CP.settings and CP.settings.netBasis) or "ah"
 	if basis == "vendor" then
-		if eco.vendorNet then return eco.vendorNet, eco.vendorMargin, "vendor" end
+		if eco.vendorNet then return eco.vendorNet, eco.vendorMargin, "vendor", eco.vendorGph end
 		return nil
 	end
-	if eco.net then return eco.net, eco.margin, "ah" end
+	if eco.net then return eco.net, eco.margin, "ah", eco.gph end
 	return nil
 end
 
@@ -296,14 +296,13 @@ end
 
 -- Master Chef (Professions Legacy Tree): each point gives cooking recipes a 10% chance to create one extra
 -- result. One item extra, whatever the recipe makes (a recipe making 4 makes 5 when it procs), so the expected
--- output grows by 0.1 per point. Points come from the legacy tree (Legacy.lua), or from masterChefRank
--- when that Options / /cf chef override is 1–5 (Fawenah). /cf status shows which.
+-- output grows by 0.1 per point. The points are read from the legacy tree (Legacy.lua); none are counted when
+-- the client does not say (/cf status shows what was found).
 -- Only food and drink get the extra result: a player reported that cooking's campfire and Iron Oven recipes
 -- never proc it. The output item's class says which is which (Consumable / Food & Drink); an output whose class
 -- the client does not tell counts nothing. The Master Chef option (masterChef = false) leaves it out entirely,
 -- for players who want to see what a recipe is worth without the talent.
 local COOKING = 185 -- the Cooking skill line
-local COOKING_PROF = (Enum and Enum.Profession and Enum.Profession.Cooking) or 5
 local CONSUMABLE, FOOD_DRINK = 0, 5 -- Enum.ItemClass.Consumable, Enum.ItemConsumableSubclass.Fooddrink
 local cookingCache = {}
 Calc.cookingCache = cookingCache -- recipeID -> is a cooking recipe (session; tests reset it)
@@ -311,45 +310,14 @@ Calc.cookingCache = cookingCache -- recipeID -> is a cooking recipe (session; te
 function Calc:IsCooking(recipeID)
 	local known = cookingCache[recipeID]
 	if known ~= nil then return known end
+	local fn = C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillLineForRecipe
 	local yes = false
-	local T = C_TradeSkillUI
-	if not (T and recipeID) then
-		cookingCache[recipeID] = false
-		return false
-	end
-	-- Current clients: ProfessionInfo (profession enum and/or skill-line IDs, including parent).
-	if type(T.GetProfessionInfoByRecipeID) == "function" then
-		local ok, info = pcall(T.GetProfessionInfoByRecipeID, recipeID)
-		if ok and type(info) == "table" then
-			if info.profession ~= nil then
-				yes = info.profession == COOKING_PROF
-				cookingCache[recipeID] = yes
-				return yes
-			end
-			if info.professionID or info.parentProfessionID then
-				yes = info.professionID == COOKING or info.parentProfessionID == COOKING or false
-				cookingCache[recipeID] = yes
-				return yes
-			end
-		end
-	end
-	-- Older / alternate API: skill-line tuple (line, _, parent).
-	if type(T.GetTradeSkillLineForRecipe) == "function" then
-		local ok, line, _, parent = pcall(T.GetTradeSkillLineForRecipe, recipeID)
+	if type(fn) == "function" and recipeID then
+		local ok, line, _, parent = pcall(fn, recipeID)
 		yes = ok and (line == COOKING or parent == COOKING) or false
 	end
 	cookingCache[recipeID] = yes
 	return yes
-end
-
--- Points 0-5, and where they came from ("tree" | "manual" | nil when zero with no source).
--- An explicit Options / /cf chef rank (>0) overrides the tree; 0 means "use the tree".
-function Calc:MasterChefPoints()
-	local rank = math.max(0, math.min(5, math.floor(tonumber(CP.settings.masterChefRank) or 0)))
-	if rank > 0 then return rank, "manual" end
-	local fromTree = CP.Legacy and CP.Legacy:MasterChefPoints()
-	if fromTree ~= nil then return fromTree, "tree" end
-	return 0, nil
 end
 
 -- The output is food or drink, as the client's item class says; false when it says otherwise or nothing.
@@ -363,7 +331,7 @@ end
 
 function Calc:ExtraResult(recipeID, outputItemID)
 	if CP.settings and CP.settings.masterChef == false then return 0 end
-	local points = self:MasterChefPoints()
+	local points = CP.Legacy and CP.Legacy:MasterChefPoints() or 0
 	if points <= 0 or not self:IsCooking(recipeID) or not Calc.IsFood(outputItemID) then return 0 end
 	return math.min(points, 5) * 0.1
 end
@@ -464,6 +432,28 @@ function Calc:ComputeInternal(recipeID, depth)
 		eco.saleUnit = eco.sale / eco.quantity
 		eco.margin = eco.cost > 0 and (forced / eco.cost) or nil
 		eco.demo = true
+	end
+
+	-- Crafting time and Gold Per Hour (copper/hour). Includes time to craft self-crafted intermediates.
+	if CP.CraftTime then
+		local castSec, castSource, castMod = CP.CraftTime:GetCastTime(recipeID)
+		if castSec and castSec > 0 then
+			eco.castTime = castSec
+			eco.castTimeSource = castSource
+			eco.castTimeMod = castMod
+			local totalSec = castSec
+			for _, r in ipairs(eco.reagents) do
+				if r.kind == "craft" and r.craftRecipeID then
+					local sub = self:Get(r.craftRecipeID, depth + 1)
+					if sub and sub.craftTime and (sub.quantity or 0) > 0 then
+						totalSec = totalSec + (r.qty or 1) * (sub.craftTime / sub.quantity)
+					end
+				end
+			end
+			eco.craftTime = totalSec
+			if eco.net then eco.gph = eco.net * (3600 / totalSec) end
+			if eco.vendorNet then eco.vendorGph = eco.vendorNet * (3600 / totalSec) end
+		end
 	end
 
 	return eco

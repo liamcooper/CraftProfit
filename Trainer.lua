@@ -22,7 +22,7 @@ Trainer.SCAN_MAX = 1500000  -- highest spell ID looked at
 Trainer.BUDGET_MS = 8       -- scan time per frame
 Trainer.resolved = {}       -- service key -> recipeID, or false when nothing matched (session cache)
 
-local TAG_WIDTH = { profit = 56, margin = 46, both = 92 }
+local TAG_WIDTH = { profit = 56, margin = 46, both = 92, gph = 64 }
 
 local function Gray(text) return CP:Color(CP.COLORS.gray, text) end
 
@@ -276,8 +276,8 @@ function Trainer:UpdateRow(button)
 		end
 		return
 	end
-	local net, margin = CP.Calc:PickNet(self:Price(recipeID))
-	tag:SetText(CP.UI:TagText(net, margin))
+	local net, margin, _, gph = CP.Calc:PickNet(self:Price(recipeID))
+	tag:SetText(CP.UI:TagText(net, margin, gph))
 	tag:Show()
 end
 

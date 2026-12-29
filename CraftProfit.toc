@@ -17,6 +17,7 @@ Scanner.lua
 Share.lua
 Tooltip.lua
 Blocked.lua
+CraftTime.lua
 Net.lua
 Calculator.lua
 ProfessionUI.lua

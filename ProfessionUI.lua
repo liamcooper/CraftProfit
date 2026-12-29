@@ -13,7 +13,7 @@ CP.UI = UI
 local C = CP.COLORS
 -- Fixed width budget for the row tag so the recipe name always gets a predictable remainder.
 -- Rows are ~250px; Blizzard uses ~21px (skill-up arrow) + the "[n]" craftable count.
-local TAG_WIDTH = { profit = 46, margin = 40, both = 84 }
+local TAG_WIDTH = { profit = 46, margin = 40, both = 84, gph = 58 }
 
 local function BasicReagentType()
 	return (Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic) or 0
@@ -52,11 +52,11 @@ function UI:GetEco(recipeID)
 	return CP.Calc:Get(recipeID)
 end
 
--- Net, margin and kind ("ah" | "vendor") shown for an economics table. A companion override defines its own
+-- Net, margin, kind ("ah" | "vendor") and gph shown for an economics table. A companion override defines its own
 -- net, so the AH / vendor choice (netBasis) only applies to the normal profit view.
 function UI:DisplayNet(eco)
 	if not eco then return nil end
-	if self.override then return eco.net, eco.margin, nil end
+	if self.override then return eco.net, eco.margin, nil, eco.gph end
 	return CP.Calc:PickNet(eco)
 end
 
@@ -97,8 +97,8 @@ local function EnsureRowWidgets(row)
 	if row.cpMargin then row.cpMargin:Hide() end -- widget from an older version
 end
 
--- Tag text for a net / margin pair according to the rowTag setting (shared with the trainer tags).
-function UI:TagText(net, margin)
+-- Tag text for a net / margin / gph tuple according to the rowTag setting (shared with the trainer tags).
+function UI:TagText(net, margin, gph)
 	if not net then return Gray("\226\128\148") end -- em dash
 	local hex = net >= 0 and C.profit or C.loss
 	local mode = CP.settings.rowTag or "profit"
@@ -109,13 +109,15 @@ function UI:TagText(net, margin)
 		text = pct and CP:Color(hex, pct) or profit
 	elseif mode == "both" then
 		text = profit .. (pct and ("  " .. Muted(pct)) or "")
+	elseif mode == "gph" and gph then
+		text = CP:Color(hex, CP:FormatMoneyShort(gph, { sign = true }) .. "/h")
 	end
 	return text
 end
 
 local function RowTagText(eco)
-	local net, margin = UI:DisplayNet(eco)
-	return UI:TagText(net, margin)
+	local net, margin, _, gph = UI:DisplayNet(eco)
+	return UI:TagText(net, margin, gph)
 end
 
 function UI:UpdateRow(row, node)
@@ -312,7 +314,7 @@ end
 ---------------------------------------------------------------------------
 
 local PANEL_MAX_WIDTH = 340
-local PANEL_HEIGHT = 151    -- height when nothing above constrains it (no reagent slots to anchor to)
+local PANEL_HEIGHT = 166    -- height when nothing above constrains it (no reagent slots to anchor to)
 local PANEL_INSET = 28      -- matches the OutputIcon / Reagents left edge
 local PANEL_BOTTOM = 48     -- clears the Track Recipe checkbox row
 local PANEL_GAP = 10        -- gap below the last reagent slot
@@ -338,7 +340,7 @@ end
 local PANEL_MIN_HEIGHT = 62     -- title + net row: the smallest panel that still says something
 local PANEL_FLOOR = 8           -- how far the smallest panel may dip into the Track Recipe band (opts-less callers)
 local PANEL_STRIP_HEIGHT = 26   -- one line: net profit + Shop
-local PANEL_COMPLETE_HEIGHT = 138 -- all four stat rows + the checkboxes (LayoutPanel's showChecks); less docks
+local PANEL_COMPLETE_HEIGHT = 153 -- all five stat rows + the checkboxes (LayoutPanel's showChecks); less docks
 local PANEL_DOCK_GAP = 6        -- gap to the profession window: its border reaches a few px past its edge
 local DOCK_TOP, DOCK_BOTTOM, DOCK_PAD = 30, 12, 14 -- docked window: title bar, bottom edge, side padding
 local DOCK_RIGHT_WIDTH = 300    -- docked to the right: the window's width
@@ -796,7 +798,7 @@ local function LayoutPanel(p)
 	if CapPanelHeight(p) then return end
 	if p.cpMode == "strip" then
 		SetStripMode(p, true)
-		for _, fs in ipairs({ p.CostLabel, p.Cost, p.SaleLabel, p.Sale, p.AltLabel, p.Alt, p.SoldLabel, p.Sold }) do fs:Hide() end
+		for _, fs in ipairs({ p.CostLabel, p.Cost, p.SaleLabel, p.Sale, p.AltLabel, p.Alt, p.SoldLabel, p.Sold, p.GphLabel, p.Gph }) do fs:Hide() end
 		p.Divider:Hide()
 		p.NetLabel:ClearAllPoints()
 		p.NetLabel:SetPoint("LEFT", p, "LEFT", 0, 0)
@@ -812,7 +814,7 @@ local function LayoutPanel(p)
 	FitHeader(p)
 	local h = p:GetHeight() or PANEL_HEIGHT
 	local fixed = PANEL_HEADER_H + 8 + 18 + 2 -- section label, divider gap, net row, bottom
-	local rows = { { p.CostLabel, p.Cost }, { p.SaleLabel, p.Sale }, { p.AltLabel, p.Alt }, { p.SoldLabel, p.Sold } }
+	local rows = { { p.CostLabel, p.Cost }, { p.SaleLabel, p.Sale }, { p.AltLabel, p.Alt }, { p.SoldLabel, p.Sold }, { p.GphLabel, p.Gph } }
 	local nStats = math.floor((h - fixed) / STAT_ROW_H)
 	if nStats < 0 then nStats = 0 end
 	if nStats > #rows then nStats = #rows end
@@ -899,6 +901,7 @@ local function CreatePanel(form)
 	p.SaleLabel, p.Sale = StatRow("Expected sale price")
 	p.AltLabel, p.Alt = StatRow("Vendor net")   -- the other way to sell: vendor net, or AH net when the vendor leads
 	p.SoldLabel, p.Sold = StatRow("Sold per day")
+	p.GphLabel, p.Gph = StatRow("Gold / hour")
 
 	p.Divider = p:CreateTexture(nil, "ARTWORK")
 	p.Divider:SetColorTexture(0.23, 0.18, 0.12, 1)
@@ -966,13 +969,27 @@ local function CreatePanel(form)
 			local def = CP.Sources:Get(eco.soldSource)
 			GameTooltip:AddLine("Sold per day: " .. (def and def.name or eco.soldSource), 1, 1, 1)
 		end
-		if (self.cpStatsShown or 4) < 4 then
+		if (self.cpStatsShown or 5) < 5 then
 			-- rows hidden for lack of space: repeat them here
 			GameTooltip:AddDoubleLine("Total craft cost", eco.cost > 0 and CP:FormatMoney(eco.cost) or "-", 0.8, 0.8, 0.8, 1, 1, 1)
 			GameTooltip:AddDoubleLine("Expected sale price", eco.sale and CP:FormatMoney(eco.sale) or "-", 0.8, 0.8, 0.8, 1, 1, 1)
 			GameTooltip:AddDoubleLine("Auction House net", eco.net and CP:FormatMoney(eco.net, { sign = true }) or "-", 0.8, 0.8, 0.8, 1, 1, 1)
 			GameTooltip:AddDoubleLine("Vendor net", eco.vendorNet and CP:FormatMoney(eco.vendorNet, { sign = true }) or "-", 0.8, 0.8, 0.8, 1, 1, 1)
 			GameTooltip:AddDoubleLine("Sold per day", eco.soldPerDay and string.format("%.1f", eco.soldPerDay) or "-", 0.8, 0.8, 0.8, 1, 1, 1)
+			local _, _, _, gph = UI:DisplayNet(eco)
+			GameTooltip:AddDoubleLine("Gold / hour", gph and (CP:FormatMoney(gph, { compact = true, sign = true }) .. "/h") or "-", 0.8, 0.8, 0.8, 1, 1, 1)
+		end
+		if eco.craftTime then
+			local note = ""
+			if eco.castTimeSource == "observed" then
+				note = " (observed)"
+			elseif eco.castTimeMod then
+				note = " (" .. eco.castTimeMod .. ")"
+			end
+			if eco.castTime and eco.craftTime > eco.castTime + 0.01 then
+				note = note .. string.format(" + %.1fs intermediates", eco.craftTime - eco.castTime)
+			end
+			GameTooltip:AddDoubleLine("Craft time", string.format("%.2gs%s", eco.craftTime, note), 0.8, 0.8, 0.8, 1, 1, 1)
 		end
 		if eco.extra then
 			GameTooltip:AddLine(string.format("Output per craft: %g on average (%g + Master Chef %d%% chance of one more)",
@@ -1176,7 +1193,7 @@ function UI:UpdateDetail(form, recipeInfo)
 	p.Cost:SetText(costText)
 
 	-- Lead with the net the netBasis setting picks; the other way to sell goes in the extra row.
-	local net, margin, kind = UI:DisplayNet(eco)
+	local net, margin, kind, gph = UI:DisplayNet(eco)
 	local vendorLead = kind == "vendor" or (kind == nil and CP.settings.netBasis == "vendor")
 	p.Title:SetText(vendorLead and "Profit (Vendor):" or "Profit (Auction House):")
 	FitHeader(p)
@@ -1202,6 +1219,12 @@ function UI:UpdateDetail(form, recipeInfo)
 		end
 	end
 	p.Sold:SetText(eco.soldPerDay and Body(string.format("%.1f", eco.soldPerDay)) or Gray("\226\128\148"))
+	if gph then
+		local gphHex = gph >= 0 and C.profit or C.loss
+		p.Gph:SetText(CP:Color(gphHex, CP:FormatMoney(gph, { compact = true, sign = true }) .. "/h"))
+	else
+		p.Gph:SetText(Gray("\226\128\148"))
+	end
 
 	if net then
 		local hex = net >= 0 and C.profit or C.loss
@@ -1315,6 +1338,7 @@ end
 CP:On("PRICES_UPDATED", function() UI:RefreshAll() end)
 CP:On("VENDOR_UPDATED", function() UI:RefreshAll() end)
 CP:On("SETTINGS_CHANGED", function() UI:RefreshAll() end)
+CP:On("CRAFT_TIME_UPDATED", function() UI:RefreshAll() end)
 
 ---------------------------------------------------------------------------
 -- Setup

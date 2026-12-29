@@ -22,12 +22,23 @@ local COLS = {
 	{ key = "source", label = "Source",  x = 428, w = 200, justify = "LEFT" },
 }
 
--- English skill line name -> profession skill spell (for localising GetProfessionInfo names).
+-- English skill line name -> profession skill spell (for localising displayed names).
 local PROFESSIONS = {
 	Alchemy = 2259, Blacksmithing = 2018, Enchanting = 7411, Engineering = 4036,
 	Leatherworking = 2108, Tailoring = 3908, Cooking = 2550, ["First Aid"] = 3273,
 	Fishing = 7620, Mining = 2575,
 }
+
+-- Classic skill line ids. Forever's GetProfessions slots and C_SkillInfo answer with these,
+-- which stays correct when the displayed name is localised or not exactly "Cooking".
+local SKILL_LINE = {
+	Alchemy = 171, Blacksmithing = 164, Enchanting = 333, Engineering = 202,
+	Leatherworking = 165, Tailoring = 197, Cooking = 185, ["First Aid"] = 129,
+	Fishing = 356, Mining = 186,
+}
+local KEY_BY_LINE, KEY_BY_SPELL = {}, {}
+for key, lineID in pairs(SKILL_LINE) do KEY_BY_LINE[lineID] = key end
+for key, spellID in pairs(PROFESSIONS) do KEY_BY_SPELL[spellID] = key end
 
 local function After(seconds, fn)
 	if C_Timer and C_Timer.After then C_Timer.After(seconds, fn) else fn() end
@@ -141,27 +152,173 @@ end
 -- Player professions and known recipes
 ---------------------------------------------------------------------------
 
+-- Forever can hand back a secret value that is not a usable string or number.
+local function Plain(v)
+	if v == nil then return nil end
+	if type(issecretvalue) == "function" and issecretvalue(v) then return nil end
+	return v
+end
+
+local function AddProfession(out, seen, key, name, rank, maxRank)
+	if not key then return end
+	rank, maxRank = tonumber(rank) or 0, tonumber(maxRank) or 0
+	local have = seen[key]
+	if have then
+		-- A later source (the open window's child line) can carry the real rank.
+		if rank > have.rank then have.rank = rank end
+		if maxRank > have.max then have.max = maxRank end
+		if have.name == key and type(name) == "string" then have.name = name end
+		return
+	end
+	local row = {
+		name = (type(name) == "string" and name) or key,
+		key = key,
+		rank = rank,
+		max = maxRank,
+	}
+	seen[key] = row
+	out[#out + 1] = row
+end
+
+-- GetProfessionInfo: name, icon, rank, maxRank, numSpells, spellOffset, skillLine, ...
+local function FromSkillInfo(out, seen, info, lineID, trust)
+	if type(info) ~= "table" then return end
+	local name = Plain(info.name) or Plain(info.professionName)
+	local rank = tonumber(Plain(info.rank) or Plain(info.skillLevel)) or 0
+	local maxRank = tonumber(Plain(info.maxRank) or Plain(info.maxSkillLevel)) or 0
+	if Plain(info.isHeader) then return end
+	-- A by-id lookup also answers for a skill that was never learned, often with a cap
+	-- and rank 0. A profession slot, the open window, or a line on the skills list is
+	-- already known, so those pass trust and may be rank 0.
+	if not trust and rank <= 0 then return end
+	local line = lineID or tonumber(Plain(info.parentProfessionID) or Plain(info.professionID) or Plain(info.skillLineID) or Plain(info.skillID) or Plain(info.skillLine))
+	local key = (line and (KEY_BY_LINE[line] or KEY_BY_SPELL[line])) or ProfessionKey(type(name) == "string" and name or nil)
+	AddProfession(out, seen, key, name, rank, maxRank)
+end
+
+local function FromProfessionIndex(out, seen, idx)
+	idx = Plain(idx)
+	if not idx or not GetProfessionInfo then return end
+	local packed = { pcall(GetProfessionInfo, idx) }
+	if not packed[1] then return end
+	if type(packed[2]) == "table" then
+		FromSkillInfo(out, seen, packed[2], nil, true)
+		return
+	end
+	local name = Plain(packed[2])
+	local rank = tonumber(Plain(packed[4])) or 0
+	local maxRank = tonumber(Plain(packed[5])) or 0
+	local line = tonumber(Plain(packed[8]))
+	local key = (line and (KEY_BY_LINE[line] or KEY_BY_SPELL[line])) or ProfessionKey(type(name) == "string" and name or nil)
+	AddProfession(out, seen, key, name, rank, maxRank)
+end
+
 function Missing:MyProfessions()
-	local out = {}
+	local out, seen = {}, {}
+
+	-- Per skill line, so a collapsed Secondary Skills header cannot hide Cooking,
+	-- and a nil primary-profession slot cannot stop the walk.
+	if C_SkillInfo and C_SkillInfo.GetSkillLineInfoByID then
+		for _, lineID in pairs(SKILL_LINE) do
+			local ok, info = pcall(C_SkillInfo.GetSkillLineInfoByID, lineID)
+			if ok then FromSkillInfo(out, seen, info, lineID, false) end
+		end
+	end
+
+	-- Six slots: two primary, archaeology, fishing, cooking, first aid. Each slot is
+	-- passed on its own so a nil primary does not drop cooking.
 	if GetProfessions and GetProfessionInfo then
-		local ok, a, b, c, d, e = pcall(GetProfessions)
+		local ok, p1, p2, p3, p4, p5, p6 = pcall(GetProfessions)
 		if ok then
-			for _, idx in ipairs({ a, b, c, d, e }) do
-				if idx then
-					local ok2, name, _, rank, maxRank = pcall(GetProfessionInfo, idx)
-					local key = ok2 and ProfessionKey(name)
-					if key then out[#out + 1] = { name = name, key = key, rank = rank or 0, max = maxRank or 0 } end
+			FromProfessionIndex(out, seen, p1)
+			FromProfessionIndex(out, seen, p2)
+			FromProfessionIndex(out, seen, p3)
+			FromProfessionIndex(out, seen, p4)
+			FromProfessionIndex(out, seen, p5)
+			FromProfessionIndex(out, seen, p6)
+		end
+	end
+
+	-- The profession window that is open is this character's, unless it is a link.
+	local linked = false
+	if C_TradeSkillUI and C_TradeSkillUI.IsTradeSkillLinked then
+		local okLink, isLink = pcall(C_TradeSkillUI.IsTradeSkillLinked)
+		linked = okLink and isLink and true or false
+	end
+	if not linked and C_TradeSkillUI and C_TradeSkillUI.IsTradeSkillGuild then
+		local okGuild, isGuild = pcall(C_TradeSkillUI.IsTradeSkillGuild)
+		linked = okGuild and isGuild and true or false
+	end
+	if not linked and C_TradeSkillUI and C_TradeSkillUI.IsNPCCrafting then
+		local okNpc, isNpc = pcall(C_TradeSkillUI.IsNPCCrafting)
+		linked = okNpc and isNpc and true or false
+	end
+	if not linked and C_TradeSkillUI and C_TradeSkillUI.GetBaseProfessionInfo then
+		local okInfo, info = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
+		if okInfo then FromSkillInfo(out, seen, info, nil, true) end
+	end
+	if not linked and C_TradeSkillUI and C_TradeSkillUI.GetChildProfessionInfo then
+		local okChild, child = pcall(C_TradeSkillUI.GetChildProfessionInfo)
+		if okChild then FromSkillInfo(out, seen, child, nil, true) end
+	end
+	local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+	if not linked and page and type(page.professionInfo) == "table" then
+		FromSkillInfo(out, seen, page.professionInfo, nil, true)
+	end
+
+	-- Last resort: the skills list. Forever serves it from C_SkillInfo as one table
+	-- per line; the classic globals return the old positional values. Headers that
+	-- are still collapsed hide the lines under them, so open those first.
+	if #out == 0 then
+		local function LineCount()
+			if C_SkillInfo and C_SkillInfo.GetNumSkillLines then
+				local ok, n = pcall(C_SkillInfo.GetNumSkillLines)
+				if ok and type(n) == "number" then return n end
+			end
+			if GetNumSkillLines then
+				local ok, n = pcall(GetNumSkillLines)
+				if ok and type(n) == "number" then return n end
+			end
+			return 0
+		end
+		local function LineAt(index)
+			if C_SkillInfo and C_SkillInfo.GetSkillLineInfo then
+				local ok, info = pcall(C_SkillInfo.GetSkillLineInfo, index)
+				if ok and type(info) == "table" then return info end
+			end
+			if GetSkillLineInfo then
+				local packed = { pcall(GetSkillLineInfo, index) }
+				if packed[1] and type(packed[2]) == "table" then return packed[2] end
+				if packed[1] and type(packed[2]) == "string" then
+					return {
+						name = packed[2],
+						isHeader = packed[3],
+						isCollapsed = not packed[4],
+						rank = packed[5],
+						maxRank = packed[8],
+					}
 				end
 			end
 		end
-	end
-	if #out == 0 and GetNumSkillLines and GetSkillLineInfo then
-		for i = 1, GetNumSkillLines() or 0 do
-			local name, header, _, rank, _, _, maxRank = GetSkillLineInfo(i)
-			local key = not header and ProfessionKey(name)
-			if key then out[#out + 1] = { name = name, key = key, rank = rank or 0, max = maxRank or 0 } end
+		local expand = (C_SkillInfo and C_SkillInfo.ExpandSkillHeader) or ExpandSkillHeader
+		if expand then pcall(expand, 0) end
+		for _ = 1, 8 do
+			local collapsed
+			for i = 1, LineCount() do
+				local info = LineAt(i)
+				if info and Plain(info.isHeader) and Plain(info.isCollapsed) then
+					collapsed = i
+					break
+				end
+			end
+			if not collapsed or not expand then break end
+			pcall(expand, collapsed)
+		end
+		for i = 1, LineCount() do
+			FromSkillInfo(out, seen, LineAt(i), nil, true)
 		end
 	end
+
 	return out
 end
 
