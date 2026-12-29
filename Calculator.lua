@@ -298,8 +298,13 @@ end
 -- result. One item extra, whatever the recipe makes (a recipe making 4 makes 5 when it procs), so the expected
 -- output grows by 0.1 per point. Points come from the legacy tree (Legacy.lua), or from masterChefRank
 -- when that Options / /cf chef override is 1–5 (Fawenah). /cf status shows which.
+-- Only food and drink get the extra result: a player reported that cooking's campfire and Iron Oven recipes
+-- never proc it. The output item's class says which is which (Consumable / Food & Drink); an output whose class
+-- the client does not tell counts nothing. The Master Chef option (masterChef = false) leaves it out entirely,
+-- for players who want to see what a recipe is worth without the talent.
 local COOKING = 185 -- the Cooking skill line
 local COOKING_PROF = (Enum and Enum.Profession and Enum.Profession.Cooking) or 5
+local CONSUMABLE, FOOD_DRINK = 0, 5 -- Enum.ItemClass.Consumable, Enum.ItemConsumableSubclass.Fooddrink
 local cookingCache = {}
 Calc.cookingCache = cookingCache -- recipeID -> is a cooking recipe (session; tests reset it)
 
@@ -347,10 +352,20 @@ function Calc:MasterChefPoints()
 	return 0, nil
 end
 
-function Calc:ExtraResult(recipeID)
+-- The output is food or drink, as the client's item class says; false when it says otherwise or nothing.
+function Calc.IsFood(itemID)
+	if not itemID then return false end
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+	if type(instant) ~= "function" then return false end
+	local ok, _, _, _, _, _, classID, subclassID = pcall(instant, itemID)
+	return ok and classID == CONSUMABLE and subclassID == FOOD_DRINK or false
+end
+
+function Calc:ExtraResult(recipeID, outputItemID)
+	if CP.settings and CP.settings.masterChef == false then return 0 end
 	local points = self:MasterChefPoints()
-	if points <= 0 or not self:IsCooking(recipeID) then return 0 end
-	return points * 0.1
+	if points <= 0 or not self:IsCooking(recipeID) or not Calc.IsFood(outputItemID) then return 0 end
+	return math.min(points, 5) * 0.1
 end
 
 function Calc:ComputeInternal(recipeID, depth)
@@ -370,9 +385,9 @@ function Calc:ComputeInternal(recipeID, depth)
 	if eco.quantity <= 0 then eco.quantity = 1 end
 	-- what one craft surely makes (shopping list) and, with Master Chef, what it makes on average (sale, net)
 	eco.baseQuantity = eco.quantity
-	eco.extra = self:ExtraResult(recipeID)
-	if eco.extra > 0 then eco.quantity = eco.quantity + eco.extra else eco.extra = nil end
 	eco.outputItemID = GetOutputItemID(recipeID, schematic)
+	eco.extra = self:ExtraResult(recipeID, eco.outputItemID)
+	if eco.extra > 0 then eco.quantity = eco.quantity + eco.extra else eco.extra = nil end
 
 	local basic = BasicReagentType()
 	for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do

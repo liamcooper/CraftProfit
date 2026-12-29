@@ -12,6 +12,40 @@
   legacy tree. Cooking detection also accepts `GetProfessionInfoByRecipeID` (current clients), not only the
   older skill-line API.
 
+## 0.6.8
+
+- Fixed: with Show unlearned recipes on, a recipe you learned at a trainer stayed "not learned" in the recipe
+  list. Clicking it showed the not-learned page instead of letting you craft it, until you turned the option
+  off. CraftProfit now checks with the game when you click, and reads the unlearned recipes again after you
+  learn one. Thanks to aisenfaire for the report.
+
+## 0.6.7
+
+- New: a Status tab in the options window shows what CraftProfit is working with: the price source in use,
+  how old your scan is, how many prices and vendor prices it knows, your settings and Master Chef. /cf status
+  opens it instead of printing to chat, and it is read again every time you open it.
+
+## 0.6.6
+
+- New: a Commands tab in the options window lists every CraftProfit command with what it does. Typing /cf or
+  /cf help opens it, instead of filling the chat with two dozen lines.
+
+## 0.6.5
+
+- New option: Count Master Chef (Craft cost). Turn it off to see what a cooking recipe is worth without the
+  legacy talent's extra result.
+- Fixed: Master Chef's extra result was counted for campfire and Iron Oven recipes, which never get it. It is
+  now counted only for food and drink.
+
+## 0.6.4
+
+- Fixed: once you had opened a recipe, the recipe list kept showing the old results after you typed a new
+  search, until you clicked a recipe. The list now follows the search as you type.
+- Fixed: characters that share a first name ("Vystery Priesty", "Vystery Smith") were saved as one character, so
+  each of them was treated as knowing the recipes of all of them. Every character now has its own list. The
+  mixed lists could not be split, so they are cleared once: open each character's profession window once to
+  bring its list back.
+
 ## 0.6.3
 
 - CraftProfit's recipe list now works however the profession window was opened: with the profession's own

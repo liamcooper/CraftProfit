@@ -32,6 +32,7 @@ CP.defaults = {
 	masterChefRank = 0,           -- 0 = use legacy tree; 1..5 = override Cooking extra-result chance
 	craftIntermediates = false,   -- price reagents you can craft (learned recipe) at their own craft cost
 	craftOnlyWhenCheaper = true,  -- ...but only when that beats the buy price
+	masterChef = true,            -- count the Master Chef legacy talent's extra food (Calculator ExtraResult)
 	scanButton = true,
 	tsmSale = "DBMarket",
 	tsmCost = "min(DBMarket, VendorBuy)",
@@ -216,8 +217,9 @@ local function InitDB()
 	db.recipeCache = db.recipeCache or {} -- recipeID -> compact schematic, so costs work before a profession is opened
 	db.learned = db.learned or {}   -- charKey -> { recipeID = true } learned recipes seen on that character
 	db.realms = db.realms or {}     -- realmKey -> { prices, history, ladders, mv, purchases, lastScan }
+	-- test builds kept Master Chef points here; the option now is on/off, the points come from the legacy tree
+	if type(db.settings.masterChef) ~= "boolean" then db.settings.masterChef = nil end
 	ApplyDefaults(db.settings, CP.defaults)
-	db.settings.masterChef = nil -- an option of test builds: Master Chef points are read from the legacy tree
 	-- Fork setting ungroupRecipes (pre-0.6) became upstream recipeList = "flat".
 	if db.settings.ungroupRecipes then
 		db.settings.recipeList = "flat"
@@ -230,10 +232,44 @@ local function InitDB()
 	CP:WatchSavedVariable("CraftProfitCharDB", db, function(...) return CP.AdoptDB(...) end, pack, "CraftProfit")
 end
 
+-- WoW Forever characters have a first name and a surname, and one player's characters often share the first
+-- name ("Vystery Priesty", "Vystery Smith"): the key takes both, or they would all be one character.
 function CP:GetCharKey()
-	local name = (UnitName and UnitName("player")) or "char"
+	local name, surname
+	if UnitName then name, surname = UnitName("player") end
+	name = name or "char"
+	if type(surname) == "string" and surname ~= "" then name = name .. " " .. surname end
 	return name .. "-" .. self:GetRealmKey()
 end
+
+-- Up to 0.6.3 the key had the first name only, so characters sharing it were saved as one: their learned
+-- recipes were mixed together. Those entries cannot be split, so they are dropped (each character's list comes
+-- back when its profession window is opened). Returns the old first-name prefix when anything was dropped.
+function CP:DropSharedCharKeys()
+	local first, surname
+	if UnitName then first, surname = UnitName("player") end
+	if type(first) ~= "string" or type(surname) ~= "string" or surname == "" or not self.db then return nil end
+	local prefix = first .. "-"
+	local dropped = false
+	local function Clean(t)
+		for key in pairs(t or {}) do
+			if type(key) == "string" and key:sub(1, #prefix) == prefix then
+				t[key] = nil
+				dropped = true
+			end
+		end
+	end
+	Clean(self.db.learned)
+	for _, realm in pairs(self.db.realms or {}) do
+		local l = realm.ledger
+		if type(l) == "table" and not l.packed then
+			Clean(l.held)
+			Clean(l.bank)
+		end
+	end
+	return dropped and prefix or nil
+end
+CP:RegisterEvent("PLAYER_LOGIN", function() CP:DropSharedCharKeys() end)
 
 -- Realm bucket key. GetNormalizedRealmName() can be nil early after login; then the plain realm name with
 -- spaces removed gives the same key ("Classic Beta PvP" -> "ClassicBetaPvP"), and the first good answer is
@@ -643,7 +679,7 @@ function CP:PackDB(db)
 			end
 			if #s > 0 then pu[#pu + 1] = Enc(id) .. ":" .. table.concat(s, "|") end
 		end
-		out.realms[key] = { lastScan = realm.lastScan or 0, prices = Chunks(p), history = Chunks(h), ladders = Chunks(l), purchases = Chunks(pu), mv = Chunks(mv), daily = Chunks(dl) }
+		out.realms[key] = { lastScan = realm.lastScan or 0, prices = Chunks(p), history = Chunks(h), ladders = Chunks(l), purchases = Chunks(pu), mv = Chunks(mv), daily = Chunks(dl), ledger = realm.ledger }
 	end
 	return out
 end
@@ -680,7 +716,7 @@ function CP:UnpackDB(p)
 		end
 	end)
 	for key, r in pairs(p.realms or {}) do
-		local realm = { lastScan = r.lastScan or 0, prices = {}, history = {}, ladders = {}, purchases = {}, mv = {}, daily = {} }
+		local realm = { lastScan = r.lastScan or 0, prices = {}, history = {}, ladders = {}, purchases = {}, mv = {}, daily = {}, ledger = r.ledger }
 		Each(r.prices, function(e)
 			local id, price, qty, dt = e:match("^(%w+)%.(%w+)%.(%w+)%.(%w+)$")
 			if id then
@@ -789,6 +825,7 @@ end
 -- Merges one price bucket into another: per item the newer price, ladder and depth value win, lists are joined.
 function CP:MergeRealm(into, realm)
 	local M = CP.Merge
+	if into.ledger == nil then into.ledger = realm.ledger end -- a newer version's data: kept as it is
 	into.prices = into.prices or {}
 	for itemID, rec in pairs(realm.prices or {}) do
 		local old = into.prices[itemID]
@@ -903,6 +940,7 @@ local function AdoptCraftProfitDB(loaded, provisional, reason)
 	CP:Fire("PRICES_UPDATED", "adopt")
 	CP:Fire("VENDOR_UPDATED")
 	CP:Fire("SETTINGS_CHANGED")
+	CP:DropSharedCharKeys()
 	CP:Fire("DB_ADOPTED")
 	return loaded
 end
@@ -1026,26 +1064,39 @@ end
 -- Slash commands
 ---------------------------------------------------------------------------
 
-local function PrintStatus()
-	CP:Print("v%s on %s (interface %s)", CP.version, CP:GetMarketKey(),
+-- /cf status as sections { { heading, { line, ... } }, ... }: the Status tab of the options window shows
+-- them, chat only when that window cannot open
+function CP:StatusSections()
+	local out, cur = {}, nil
+	local function Section(name)
+		cur = { name, {} }
+		out[#out + 1] = cur
+	end
+	local function Line(fmt, ...)
+		cur[2][#cur[2] + 1] = select("#", ...) > 0 and string.format(fmt, ...) or fmt
+	end
+	Section("Version")
+	Line("v%s on %s (interface %s)", CP.version, CP:GetMarketKey(),
 		tostring(select(4, GetBuildInfo())))
 	local li = CP.loadInfo
 	if li then
 		local parts = {}
 		for key, n in pairs(li.realms) do table.insert(parts, key .. "=" .. n) end
 		table.sort(parts)
-		CP:Print("Loaded from disk at login: %s (%d prices, %d ladders; realms: %s). Current realm key: %s. Since: %s.",
+		Line("Loaded from disk at login: %s (%d prices, %d ladders; realms: %s). Current realm key: %s. Since: %s.",
 			li.hadDB and ("saved data found in the " .. tostring(li.from)) or "NO SAVED DATA (fresh database)", li.prices, li.ladders,
 			#parts > 0 and table.concat(parts, ", ") or "none", CP:GetMarketKey(), CP:SavedVariableStatus("CraftProfitDB"))
 	end
+	Section("Price source")
 	local active, reason = CP.Sources:Resolve()
-	CP:Print("Setting: %s | active source: %s", CP.settings.source,
+	Line("Setting: %s | active source: %s", CP.settings.source,
 		active and active.name or ("none (" .. tostring(reason) .. ")"))
 	for _, def in ipairs(CP.Sources.list) do
 		local avail = def:IsAvailable()
-		CP:Print("  %s [%s] %s", def.key, def.name,
+		Line("%s [%s] %s", def.key, def.name,
 			avail and (def:HasData() and "available, has data" or "available, no data yet") or "not installed")
 	end
+	Section("Scan data")
 	local realm = CP:GetRealmDB()
 	local n = 0
 	for _ in pairs(realm.prices) do n = n + 1 end
@@ -1054,7 +1105,7 @@ local function PrintStatus()
 	local ladders, purchases = 0, 0
 	for _ in pairs(realm.ladders or {}) do ladders = ladders + 1 end
 	for _, list in pairs(realm.purchases or {}) do purchases = purchases + #list end
-	CP:Print("Own scan: %d items, last scan %s. Price ladders: %d items. Purchases recorded: %d. Vendor prices learned: %d.", n,
+	Line("Own scan: %d items, last scan %s. Price ladders: %d items. Purchases recorded: %d. Vendor prices learned: %d.", n,
 		realm.lastScan > 0 and CP:FormatAge(time() - realm.lastScan) or "never", ladders, purchases, v)
 	local depth, histItems, histDays = 0, 0, 0
 	for _ in pairs(realm.mv or {}) do depth = depth + 1 end
@@ -1063,14 +1114,15 @@ local function PrintStatus()
 		histDays = math.max(histDays, #list)
 	end
 	local ld = CP.Scanner and CP.Scanner.lastDepth
-	CP:Print("Depth values: %d items; price history: %d items, up to %d days (a verdict needs %d). Depth scan after a full scan: %s.%s",
+	Line("Depth values: %d items; price history: %d items, up to %d days (a verdict needs %d). Depth scan after a full scan: %s.%s",
 		depth, histItems, histDays, CP.Scanner and CP.Scanner.NORMAL_MIN_DAYS or 3, CP.settings.depthScan and "on" or "off",
 		ld and string.format(" Last depth scan %s: %d of %d items in %.0fs%s.", CP:FormatAge(time() - ld.at), ld.done, ld.total,
 			ld.elapsed, ld.reason and (" (" .. ld.reason .. ")") or "") or "")
-	if CP.Share then CP:Print(CP.Share:Status()) end
+	if CP.Share then Line(tostring(CP.Share:Status())) end
+	Section("Settings")
 	local crafts = 0
 	for _ in pairs(CP.crafts or {}) do crafts = crafts + 1 end
-	CP:Print("AH cut %d%%, sale basis %s, net shown %s, sort by profit %s, recipe list %s, profitable only %s, craft intermediates %s (%d craftable items known), trainer tags %s, missing tab %s%s.",
+	Line("AH cut %d%%, sale basis %s, net shown %s, sort by profit %s, recipe list %s, profitable only %s, craft intermediates %s (%d craftable items known), trainer tags %s, missing tab %s%s.",
 		math.floor(CP.settings.ahCut * 100 + 0.5), CP.settings.saleBasis, CP.settings.netBasis or "ah",
 		CP.settings.sortByProfit and "on" or "off", CP.settings.recipeList or "groups",
 		CP.settings.profitableOnly and "on" or "off",
@@ -1080,42 +1132,58 @@ local function PrintStatus()
 		(CP.Missing and CP.Missing:HasForeverMaster()) and "" or " (ForeverMaster not loaded)")
 	local chef, chefSrc = CP.Calc and CP.Calc:MasterChefPoints()
 	if chef and chef > 0 then
-		CP:Print("Master Chef: %d point%s (%s), cooking counts a %d%% chance of one extra result.",
-			chef, chef == 1 and "" or "s", chefSrc == "manual" and "manual override" or "legacy tree", chef * 10)
+		Line("Master Chef (%s): %s.", chefSrc == "manual" and "manual override" or "legacy tree",
+			CP.settings.masterChef == false
+				and string.format("%d point%s, not counted (option off)", chef, chef == 1 and "" or "s")
+				or string.format("%d point%s, food and drink count a %d%% chance of one extra result", chef, chef == 1 and "" or "s", chef * 10))
 	else
 		local tree = CP.Legacy and CP.Legacy:MasterChefPoints()
-		CP:Print("Master Chef: 0 (%s). Set Options or /cf chef 1-5 to override.",
+		Line("Master Chef: 0 (%s). Set Options or /cf chef 1-5 to override.",
 			tree ~= nil and "legacy tree reports 0" or "legacy tree not found")
+	end
+	return out
+end
+
+local function PrintStatus()
+	if CP.Options and CP.Options.OpenTab and CP.Options:OpenTab("status") then return end
+	for _, sec in ipairs(CP:StatusSections()) do
+		for _, line in ipairs(sec[2]) do CP:Print("%s", line) end
 	end
 end
 
+-- every slash command with what it does: the Commands tab of the options window lists them (/cf, /cf help)
+CP.COMMANDS = {
+	{ "/cf status", "Sources, scan data, settings" },
+	{ "/cf scan", "Scan the Auction House (AH must be open)" },
+	{ "/cf depth [on | off]", "Read your reagents' and outputs' listings now (on/off: after every full scan)" },
+	{ "/cf source auto | craftprofit | auctionator | tsm", "Where prices come from (auto: Auctionator, then TSM, then your own scan; the first one that has data)" },
+	{ "/cf tsm sale | cost | sold <TSM price string>", "Any TSM price string (the options list every TSM source)" },
+	{ "/cf sort", "Toggle sort recipes by profit (/cf sort retry: CraftProfit's recipe list again where the game closed the window on a click)" },
+	{ "/cf profit", "Toggle listing only profitable crafts" },
+	{ "/cf tag profit | margin | both", "What the recipe rows show" },
+	{ "/cf net ah | vendor", "Show profit for selling on the AH or to a vendor" },
+	{ "/cf dock below | right", "Where the profit panel goes when the recipe has no room for it" },
+	{ "/cf trainer", "Toggle profit tags in the profession trainer window (/cf trainer check lists what each service matched)" },
+	{ "/cf missing", "List missing profitable recipes (needs ForeverMaster; also a side tab on the profession window)" },
+	{ "/cf chef [0-5]", "Override Master Chef rank (0 = use legacy tree; no arg: show)" },
+	{ "/cf craft", "Toggle pricing craftable reagents at their own craft cost" },
+	{ "/cf cut <percent>", "Auction house cut used for net profit" },
+	{ "/cf basis min | market", "Sale price basis for own scans (market = depth value)" },
+	{ "/cf options", "Open the settings panel" },
+	{ "/cf tooltip", "Toggle the CraftProfit block in item tooltips" },
+	{ "/cf shop [clear]", "Show (or empty) the AH shopping list; add recipes with Shop in the profit panel" },
+	{ "/cf share [import]", "State of the old cross-character cache (import: merge what it still holds again)" },
+	{ "/cf blocked [clear]", "What was on screen when the game blocked an action and named CraftProfit" },
+	{ "/cf report", "Toggle making, carrying and passing on reports of those blocks to the author" },
+	{ "/cf legacy", "With the mouse on Master Chef in the legacy tree: what the game tells about it, saved for the author" },
+	{ "/cf debug", "Toggle debug output" },
+	{ "/cf reset confirm", "Wipe scan data and settings" },
+}
+
 local function PrintHelp()
+	if CP.Options and CP.Options.OpenTab and CP.Options:OpenTab("commands") then return end
 	CP:Print("commands:")
-	CP:Print("  /cf status - sources, scan data, settings")
-	CP:Print("  /cf scan - scan the Auction House (AH must be open)")
-	CP:Print("  /cf depth [on | off] - read your reagents' and outputs' listings now (on/off: after every full scan)")
-	CP:Print("  /cf source auto | craftprofit | auctionator | tsm")
-	CP:Print("  /cf tsm sale | cost | sold <TSM price string> - any TSM price string (the options list every TSM source)")
-	CP:Print("  /cf sort - toggle sort recipes by profit (/cf sort retry: CraftProfit's recipe list again where the game closed the window on a click)")
-	CP:Print("  /cf profit - toggle listing only profitable crafts")
-	CP:Print("  /cf tag profit | margin | both - what the recipe rows show")
-	CP:Print("  /cf net ah | vendor - show profit for selling on the AH or to a vendor")
-	CP:Print("  /cf dock below | right - where the profit panel goes when the recipe has no room for it")
-	CP:Print("  /cf trainer - toggle profit tags in the profession trainer window (/cf trainer check lists what each service matched)")
-	CP:Print("  /cf missing - list missing profitable recipes (needs ForeverMaster; also a side tab on the profession window)")
-	CP:Print("  /cf chef [0-5] - override Master Chef rank (0 = use legacy tree; no arg: show)")
-	CP:Print("  /cf craft - toggle pricing craftable reagents at their own craft cost")
-	CP:Print("  /cf cut <percent> - auction house cut used for net profit")
-	CP:Print("  /cf basis min | market - sale price basis for own scans (market = depth value)")
-	CP:Print("  /cf options - open the settings panel")
-	CP:Print("  /cf tooltip - toggle the CraftProfit block in item tooltips")
-	CP:Print("  /cf shop [clear] - show (or empty) the AH shopping list; add recipes with Shop in the profit panel")
-	CP:Print("  /cf share [import] - state of the old cross-character cache (import: merge what it still holds again)")
-	CP:Print("  /cf blocked [clear] - what was on screen when the game blocked an action and named CraftProfit")
-	CP:Print("  /cf report - toggle making, carrying and passing on reports of those blocks to the author")
-	CP:Print("  /cf legacy - with the mouse on Master Chef in the legacy tree: what the game tells about it, saved for the author")
-	CP:Print("  /cf debug - toggle debug output")
-	CP:Print("  /cf reset confirm - wipe scan data and settings")
+	for _, c in ipairs(CP.COMMANDS) do CP:Print("  %s - %s", c[1], c[2]) end
 end
 
 local function HandleSlash(input)

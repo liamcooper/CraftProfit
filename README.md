@@ -54,9 +54,9 @@ can skip the scan. Pick a specific source in the options or with `/cf source`.
   the Auction House).
 - **Recipe items**: a pattern, plans or schematic tooltip shows the craft cost, what the crafted item is worth
   (N/A when it binds when picked up) and the profit.
-- **Master Chef**: cooking profits count the legacy talent's extra-result chance. Points come from the
-  legacy tree by default; set Options or `/cf chef [1-5]` to override (`0` clears the override).
-  Bartering needs nothing: vendor prices are read from the merchant window, discount included.
+- **Master Chef**: food and drink profits count the legacy talent's extra-result chance (Count Master Chef
+  turns it off). Points come from the legacy tree by default; set Options or `/cf chef [1-5]` to override
+  (`0` clears the override). Bartering needs nothing: vendor prices are read from the merchant window, discount included.
 - **Craft reagents I can make**: reagents you have a recipe for (Bolt of Woolen Cloth, for example) are
   priced at their own craft cost when that is cheaper than buying. This also works through chains, for
   example ore → bar → tube → finished item. Open each profession once so its recipes are known.
